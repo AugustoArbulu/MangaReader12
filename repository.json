@@ -1,0 +1,24 @@
+{
+  "name": "WebReader — fonte de teste",
+  "apiVersion": 1,
+  "sources": [
+    {
+      "id": "local.hitomi",
+      "name": "Hitomi (por link)",
+      "version": "1.0.0",
+      "lang": "all",
+      "author": "WebReader",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/teste-hitomi/hitomi.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "hitomi.la",
+        "ltn.gold-usergeneratedcontent.net",
+        "w1.gold-usergeneratedcontent.net",
+        "w2.gold-usergeneratedcontent.net"
+      ],
+      "nsfw": true,
+      "sha256": "4b8cc6daf416d262bf4417e5b0f1d1d9ed1ecf791808bdff0397273cd48a4573"
+    }
+  ]
+}
