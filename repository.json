@@ -5,20 +5,21 @@
     {
       "id": "local.hitomi",
       "name": "Hitomi",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "lang": "all",
       "author": "WebReader",
-      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/teste-hitomi/hitomi-1.1.0.js",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/teste-hitomi/hitomi-1.2.0.js",
       "apiVersion": 1,
       "minAppVersion": "0.1.0",
       "domains": [
         "hitomi.la",
         "ltn.gold-usergeneratedcontent.net",
         "w1.gold-usergeneratedcontent.net",
-        "w2.gold-usergeneratedcontent.net"
+        "w2.gold-usergeneratedcontent.net",
+        "tn.gold-usergeneratedcontent.net"
       ],
       "nsfw": true,
-      "sha256": "ea5db8713155f465561dbf074f8d2d7d917bc512244f9421280ef49c1a33381b"
+      "sha256": "c386f833bd3fe97264963fc47c47dab3941b6eabbff6b935b5ca3ed9cba30084"
     }
   ]
 }
