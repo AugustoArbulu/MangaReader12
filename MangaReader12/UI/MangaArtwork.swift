@@ -368,7 +368,7 @@ final class CoverImageLoader {
 
     private struct PendingCover {
         let key: String
-        let url: String
+        let request: HTTPRequest
         let policy: HTTPPolicy
         let generation: UInt64
     }
@@ -463,12 +463,25 @@ final class CoverImageLoader {
             self.waiting[key] = [completion]
             self.pending.append(PendingCover(
                 key: key,
-                url: raw,
+                request: Self.coverRequest(url: url, raw: raw, allowedDomains: domains),
                 policy: policy,
                 generation: self.cacheGeneration
             ))
             self.startPendingTransfers()
         }
+    }
+
+    private static func coverRequest(url: URL, raw: String, allowedDomains: [String]) -> HTTPRequest {
+        // Hitomi requires its site origin when requesting its cover thumbnails.
+        let thumbnailHost = "tn.gold-usergeneratedcontent.net"
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == thumbnailHost,
+              url.path.hasPrefix("/webpbigtn/") || url.path.hasPrefix("/webpsmalltn/"),
+              allowedDomains.contains(where: { $0.lowercased() == "hitomi.la" }) else {
+            return HTTPRequest(url: raw)
+        }
+
+        return HTTPRequest(url: raw, headers: ["Referer": "https://hitomi.la/"])
     }
 
     // Called only on workQueue. No unbounded independent URLSession bursts.
@@ -478,7 +491,7 @@ final class CoverImageLoader {
             let client = HTTPClient(policy: next.policy)
             activeClients[next.key] = client
 
-            client.send(HTTPRequest(url: next.url)) { [weak self] result in
+            client.send(next.request) { [weak self] result in
                 guard let self = self else { return }
                 self.workQueue.async {
                     self.finish(next, result: result)
