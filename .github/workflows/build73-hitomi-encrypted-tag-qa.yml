@@ -1,0 +1,127 @@
+name: WebReader Build 73 owner-authorized private tag QA
+
+on:
+  push:
+    branches:
+      - qa/build73-hitomi-tags
+    paths:
+      - ci/build73_hitomi_tag_qa_trigger.txt
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check owner-authorized one-shot trigger
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker=ci/build73_hitomi_tag_qa_trigger.txt
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git diff --name-only HEAD^ HEAD)" = "$marker"
+          test "$(sed -n '1p' "$marker")" = WEBREADER_BUILD73_OWNER_APPROVED_ENCRYPTED_QA_IPA_NO_INSTALL
+          test "$(sed -n '2p' "$marker")" = "$(git rev-parse HEAD^)"
+      - name: Prepare Xcode and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Compile unsigned WebReader for iOS 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr73-cover-build" CURRENT_PROJECT_VERSION=73 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
+            > "$RUNNER_TEMP/wr73-cover-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr73-cover-build.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr73-cover-build.log"
+      - name: Audit, sign and encrypt the QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/wr73-qa.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/Payload"
+          built="$RUNNER_TEMP/wr73-cover-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          app="$stage/Payload/MangaReader12.app"
+          /usr/bin/ditto "$built" "$app"
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as plist:
+              info = plistlib.load(plist)
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          assert info["CFBundleVersion"] == "73"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["CFBundleExecutable"] == "MangaReader12"
+          PY
+          test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
+          xcrun vtool -show-build "$app/MangaReader12" | grep -E '(minos|version) 12\.0'
+          /usr/bin/codesign --force --sign - --timestamp=none \
+            --entitlements ci/chimera_webreader_qa.entitlements "$app"
+          /usr/bin/codesign --verify --strict --verbose=2 "$app"
+          /usr/bin/codesign -d --entitlements :- "$app" > "$stage/actual-entitlements.plist"
+          python3 - "$stage/actual-entitlements.plist" ci/chimera_webreader_qa.entitlements <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as actual, open(sys.argv[2], "rb") as expected:
+              assert plistlib.load(actual) == plistlib.load(expected)
+          PY
+          cat > "$stage/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEQTCCAqmgAwIBAgIUe397KVnLLS80bFy9oyidnGhU/TswDQYJKoZIhvcNAQEL
+          BQAwMDEuMCwGA1UEAwwlV2ViUmVhZGVyIEJ1aWxkNzMgcHJpdmF0ZSBRQSB0cmFu
+          c2ZlcjAeFw0yNjEyMjcwNDM1MzJaFw0yNjEyMjkwNDM1MzJaMDAxLjAsBgNVBAMM
+          JVdlYlJlYWRlciBCdWlsZDczIHByaXZhdGUgUUEgdHJhbnNmZXIwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQCxycxV2eldZvTyCPukWKC2jKckMC5Fz/Ei
+          tt62tH8IhYxZIsBST7/bqM+B7Vl8sMDAmwry+DK063tsKbY0vuTZtWNjN1qkJCWv
+          4t49qZjRElGKtZAnCiBSo8KOmiBxvK1asHeQykK5D8Z3yHP+oKoZtyIdyVuU1/Fw
+          TnVcQtHlg9EZerWsgp9SUdjQ0vndBu2Cv2IkMJZDaFpa/XTPOzEKcDo0zJ9D1pPC
+          lWK/d9zFkohbvAkYk2yJ37RUXAVYtvRDriqFifux4BdCgEZpqTTqqZh9GHx6vYfC
+          aFNQrztjI4Lh9AkqRGR7UWb6b5Ts3rIgMoT6bk/NHy5cmQWlSYw9kBd1pd5ZEMrz
+          OFQP18ZaCLEUujxFQyp8eTKnwtgvH5stDWo/uIHiz1Eusz5XHFfMqAYlWHtQXEmC
+          xZ2CNN/2PxCRG20GnofXqhRB9oJtm7Zrj+NUb0PI7w0Iy/YGs1W2Q+M5FL6HKS2a
+          LTwF5a1X6NJ9cA+zjBt3wwLd68r74PcCAwEAAaNTMFEwHQYDVR0OBBYEFJAkQoej
+          mvGMdOEgZNuaLLl0ctXqMB8GA1UdIwQYMBaAFJAkQoejmvGMdOEgZNuaLLl0ctXq
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAKZ7+RDBm+RG3FDY
+          KZIh0+rJ3oeORsfulBnBc+YkxEgSkUfIobnI7tikBV6KaEXNeeQvqCQ1gYQw0rSX
+          N0Pi7cAp4gHrgiAcZ9gsHHAi853Z4zs9EGA9tpm1MbtUJvs4GPNWL38ujsfOv03L
+          ybHuUxzVe19I1u5EDJP42NAke4dcFmGQDMilRcwBIsefVKJxazOhDeo6gDYpR9ij
+          4v74o7wmgl+RxKUPZiJYGtrsvdUOYoroHiKgfG7LIpZlqr7KUtIZyhHIOkzJWWoU
+          svGy57iZvCmJOtZPYMQiQxEDKxmpOSjcTWmXOB1E0e7a4NYqriBoP1UXMAwdixL6
+          pypRJhq/0L9OZuWTeBxY/YH4j/cyxHZ7gpZkubMPtyLS0LOzpnquArStsoP7ct95
+          3irX6mfXHviHfp4LqZKy5Fx7mSetrxNNA5yKIFdkAiF1HCJFVBi32HmDiq6fQNXc
+          p4V/sJWhYjq8EYz4NzFUzTGgNcefQuqPdgPnbcHDlBHw+sZxOQ==
+          -----END CERTIFICATE-----
+          PEM
+          (
+            cd "$stage"
+            /usr/bin/zip -qry WebReader-Build73-Hitomi-Tags-iOS12-adhoc.ipa Payload
+            /usr/bin/unzip -tq WebReader-Build73-Hitomi-Tags-iOS12-adhoc.ipa
+          )
+          shasum -a 256 "$stage/WebReader-Build73-Hitomi-Tags-iOS12-adhoc.ipa"
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm \
+            -in "$stage/WebReader-Build73-Hitomi-Tags-iOS12-adhoc.ipa" \
+            -outform DER -out "$RUNNER_TEMP/WebReader-Build73-Hitomi-Tags.ipa.cms" \
+            -recip "$stage/recipient.pem" \
+            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - name: Upload only the encrypted package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebReader-Build73-Hitomi-Tags-encrypted
+          path: ${{ runner.temp }}/WebReader-Build73-Hitomi-Tags.ipa.cms
+          retention-days: 1
+          if-no-files-found: error
