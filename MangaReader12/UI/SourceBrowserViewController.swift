@@ -260,6 +260,14 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             hiddenCount: manuallyHiddenIDs.count,
             allowsCanvasSample: sourceRecord.manifest.id == "kei.webtoons.en"
         )
+        if remoteFilterOptions?.supportsTagIndex == true, let runtime = runtime {
+            controller.tagIndexLoader = { scope, initial, query, offset, completion in
+                runtime.callDecoded(
+                    "tagIndex", arguments: [scope, initial, query, offset] as [Any],
+                    as: SourceTagIndexPage.self, completion: completion
+                )
+            }
+        }
         controller.onApply = { [weak self] selectedID, exclusions, hideUnknown, didChooseSection, remoteSelection in
             guard let self = self else { return }
             let previousID = self.selectedCategory?.id
@@ -281,11 +289,13 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             UserDefaults.standard.set(hideUnknown, forKey: key + ".hideUnknown")
             self.updateBrowseHeader()
 
-            if previousID != self.selectedCategory?.id ||
-                (wasSearching && didChooseSection) || remoteChanged {
+            let sectionChanged = previousID != self.selectedCategory?.id || (wasSearching && didChooseSection)
+            if sectionChanged {
                 self.currentQuery = nil
                 self.sourceSearchController.searchBar.text = nil
                 self.sourceSearchController.searchBar.resignFirstResponder()
+            }
+            if sectionChanged || remoteChanged {
                 self.loadFirstPage()
             } else {
                 self.tableView.reloadData()
@@ -608,7 +618,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
                 "search",
                 arguments: [
                     query ?? "", page,
-                    remoteFilters.arguments(fallbackSort: fallbackSort)
+                    remoteFilters.arguments(fallbackSort: fallbackSort, browseCategory: category?.id)
                 ] as [Any],
                 as: SourcePagedMangaResult.self,
                 completion: completion
@@ -762,7 +772,19 @@ private struct SourceRemoteFilterOptions: Decodable {
     // Absent for older adapters (e.g. WeebCentral); defaults preserve
     // their existing multi-select and include/exclude behavior.
     let supportsTagExclusions: Bool?
+    let supportsTagIndex: Bool?
+    let tagAliases: [String: String]?
     let singleTypeStatus: Bool?
+
+    static func isIndexedTerm(_ value: String) -> Bool {
+        guard value.count <= 178, !value.unicodeScalars.contains(where: {
+            CharacterSet.controlCharacters.contains($0)
+        }), let divider = value.firstIndex(of: ":") else { return false }
+        let namespace = String(value[..<divider])
+        let name = value[value.index(after: divider)...]
+        return ["tag", "male", "female", "artist", "group", "series", "character", "type", "language"]
+            .contains(namespace) && !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var allowsTagExclusions: Bool { return supportsTagExclusions != false }
     var requiresSingleTypeStatus: Bool { return singleTypeStatus == true }
@@ -803,10 +825,23 @@ private struct SourceRemoteFilterSelection: Codable, Equatable {
 
     func sanitized(for options: SourceRemoteFilterOptions) -> SourceRemoteFilterSelection {
         var cleaned = SourceRemoteFilterSelection()
-        cleaned.excludedTags = options.allowsTagExclusions
-            ? options.tags.filter { excludedTags.contains($0) } : []
-        cleaned.includedTags = options.tags.filter {
-            includedTags.contains($0) && !cleaned.excludedTags.contains($0)
+        if options.supportsTagIndex == true {
+            func indexed(_ tags: [String]) -> [String] {
+                var seen = Set<String>()
+                return tags.map { options.tagAliases?[$0] ?? $0 }.filter {
+                    SourceRemoteFilterOptions.isIndexedTerm($0) && seen.insert($0).inserted
+                }
+            }
+
+            cleaned.excludedTags = options.allowsTagExclusions ? Array(indexed(excludedTags).prefix(12)) : []
+            let included = indexed(includedTags).filter { !cleaned.excludedTags.contains($0) }
+            cleaned.includedTags = Array(included.prefix(12 - cleaned.excludedTags.count))
+        } else {
+            cleaned.excludedTags = options.allowsTagExclusions
+                ? options.tags.filter { excludedTags.contains($0) } : []
+            cleaned.includedTags = options.tags.filter {
+                includedTags.contains($0) && !cleaned.excludedTags.contains($0)
+            }
         }
         cleaned.types = options.types.filter { types.contains($0) }
         cleaned.statuses = options.statuses.filter { statuses.contains($0) }
@@ -819,8 +854,9 @@ private struct SourceRemoteFilterSelection: Codable, Equatable {
         return cleaned
     }
 
-    func arguments(fallbackSort: String) -> [String: Any] {
+    func arguments(fallbackSort: String, browseCategory: String?) -> [String: Any] {
         return [
+            "browseCategory": browseCategory ?? "",
             "includedTags": includedTags,
             "excludedTags": excludedTags,
             "types": types,
@@ -871,6 +907,295 @@ private enum SourceTagMatcher {
     }
 }
 
+
+private struct SourceIndexedTag: Decodable {
+    let term: String
+    let name: String
+    let namespace: String
+    let count: Int?
+}
+
+private struct SourceTagIndexPage: Decodable {
+    let items: [SourceIndexedTag]
+    let nextOffset: Int?
+}
+
+private final class SourceTagIndexViewController: UITableViewController, UISearchBarDelegate {
+    typealias Loader = (
+        String, String, String, Int, @escaping (Result<SourceTagIndexPage, Error>) -> Void
+    ) -> Void
+
+    private static let scopes = [
+        ("tags", "Temas"), ("tag", "Tags gerais"), ("female", "Femininas"),
+        ("male", "Masculinas"), ("artist", "Artistas"), ("group", "Grupos"),
+        ("series", "Séries"), ("character", "Personagens"),
+        ("type", "Tipos de obra"), ("language", "Idiomas")
+    ]
+
+    private let load: Loader
+    private let allowsExclusions: Bool
+    private let onSave: ([String], [String]) -> Void
+    private var included: [String]
+    private var excluded: [String]
+    private var scope = "tags"
+    private var initial = "a"
+    private var query = ""
+    private var entries: [SourceIndexedTag] = []
+    private var offset: Int?
+    private var loading = false
+    private var errorMessage: String?
+    private var generation = 0
+    private var pendingSearch: DispatchWorkItem?
+
+    private let search = UISearchBar()
+    private let mode = UISegmentedControl(items: ["Incluir", "Excluir"])
+    private let scopeButton = UIButton(type: .system)
+    private let letterButton = UIButton(type: .system)
+
+    init(
+        included: [String], excluded: [String], allowsExclusions: Bool,
+        loader: @escaping Loader, onSave: @escaping ([String], [String]) -> Void
+    ) {
+        self.included = included
+        self.excluded = excluded
+        self.allowsExclusions = allowsExclusions
+        self.load = loader
+        self.onSave = onSave
+        super.init(style: .grouped)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Todas as tags"
+        ThemeManager.shared.style(tableView: tableView)
+        tableView.keyboardDismissMode = .onDrag
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .cancel, target: self, action: #selector(cancelTapped)
+        )
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "Concluir", style: .done, target: self, action: #selector(saveTapped)
+        )
+
+        search.placeholder = "Buscar uma tag"
+        search.autocapitalizationType = .none
+        search.autocorrectionType = .no
+        search.delegate = self
+        ThemeManager.shared.style(searchBar: search)
+        mode.selectedSegmentIndex = 0
+        mode.setEnabled(allowsExclusions, forSegmentAt: 1)
+        scopeButton.setTitle("Temas ▾", for: .normal)
+        scopeButton.accessibilityLabel = "Categoria de tags"
+        scopeButton.addTarget(self, action: #selector(scopeTapped), for: .touchUpInside)
+        letterButton.setTitle("A ▾", for: .normal)
+        letterButton.accessibilityLabel = "Letra inicial"
+        letterButton.addTarget(self, action: #selector(letterTapped), for: .touchUpInside)
+
+        let controls = UIStackView(arrangedSubviews: [scopeButton, letterButton, mode])
+        controls.axis = .horizontal
+        controls.spacing = 8
+        controls.alignment = .center
+        controls.distribution = .fillEqually
+
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 100))
+        let stack = UIStackView(arrangedSubviews: [search, controls])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: header.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor),
+            controls.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+        tableView.tableHeaderView = header
+        resetList()
+    }
+
+    private func resetList(after delay: TimeInterval = 0) {
+        pendingSearch?.cancel()
+        generation += 1
+        entries.removeAll()
+        offset = 0
+        loading = false
+        errorMessage = nil
+        let current = generation
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.generation == current else { return }
+            self.requestPage()
+        }
+        pendingSearch = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        tableView.reloadData()
+    }
+
+    private func requestPage() {
+        guard let start = offset, !loading else { return }
+        loading = true
+        let current = generation
+        load(scope, initial, query, start) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.generation == current else { return }
+                self.loading = false
+                switch result {
+                case .success(let page):
+                    var seen = Set(self.entries.map { $0.term })
+                    self.entries.append(contentsOf: page.items.filter {
+                        SourceRemoteFilterOptions.isIndexedTerm($0.term) && seen.insert($0.term).inserted
+                    })
+                    self.offset = page.nextOffset.flatMap { $0 > start ? $0 : nil }
+                    self.errorMessage = nil
+                case .failure(let error):
+                    self.offset = nil
+                    self.errorMessage = error.localizedDescription
+                }
+                self.tableView.reloadData()
+            }
+        }
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        letterButton.isEnabled = query.isEmpty && scope != "type" && scope != "language"
+        resetList(after: 0.35)
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.resignFirstResponder()
+        resetList()
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        return section == 0 ? "Selecionadas" : "Tags do Hitomi"
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return section == 0 ? included.count + excluded.count : max(1, entries.count)
+    }
+
+    private func selectedTerm(at row: Int) -> String {
+        return row < included.count ? included[row] : excluded[row - included.count]
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "IndexedTag") ??
+            UITableViewCell(style: .subtitle, reuseIdentifier: "IndexedTag")
+        let palette = ThemeManager.shared.palette
+        cell.backgroundColor = palette.background
+        cell.textLabel?.textColor = palette.primaryText
+        cell.detailTextLabel?.textColor = palette.secondaryText
+        cell.detailTextLabel?.text = nil
+        cell.textLabel?.numberOfLines = 0
+        cell.accessoryType = .none
+        cell.selectionStyle = .default
+
+        if indexPath.section == 0 {
+            let term = selectedTerm(at: indexPath.row)
+            cell.textLabel?.text = term
+            cell.detailTextLabel?.text = indexPath.row < included.count ? "Incluída · toque para remover" :
+                "Excluída · toque para remover"
+        } else if entries.isEmpty {
+            cell.textLabel?.text = errorMessage.map { $0 + " · toque para tentar novamente" } ??
+                (offset != nil ? "Carregando tags…" : "Nenhuma tag encontrada.")
+            cell.selectionStyle = errorMessage == nil ? .none : .default
+        } else {
+            let entry = entries[indexPath.row]
+            cell.textLabel?.text = entry.name
+            let selection = included.contains(entry.term) ? " · Incluída" :
+                (excluded.contains(entry.term) ? " · Excluída" : "")
+            let count = entry.count.map { " · " + String($0) + " obras" } ?? ""
+            cell.detailTextLabel?.text = entry.namespace + count + selection
+            cell.accessoryType = selection.isEmpty ? .none : .checkmark
+        }
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if indexPath.section == 1, !entries.isEmpty, indexPath.row >= entries.count - 6 {
+            // Avoid reloading the table during UIKit's willDisplay callback.
+            DispatchQueue.main.async { [weak self] in self?.requestPage() }
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 0 {
+            let term = selectedTerm(at: indexPath.row)
+            included.removeAll { $0 == term }
+            excluded.removeAll { $0 == term }
+        } else if entries.isEmpty {
+            if errorMessage != nil { resetList() }
+            return
+        } else {
+            let term = entries[indexPath.row].term
+            let excluding = allowsExclusions && mode.selectedSegmentIndex == 1
+            let wasSelected = excluding ? excluded.contains(term) : included.contains(term)
+            let alreadyPresent = included.contains(term) || excluded.contains(term)
+            if !alreadyPresent && included.count + excluded.count >= 12 {
+                let alert = UIAlertController(title: "Limite de tags", message: "Remova uma das 12 tags selecionadas para adicionar outra.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                present(alert, animated: true)
+                return
+            }
+            included.removeAll { $0 == term }
+            excluded.removeAll { $0 == term }
+            if !wasSelected {
+                if excluding { excluded.append(term) } else { included.append(term) }
+            }
+        }
+        tableView.reloadData()
+    }
+
+    @objc private func scopeTapped() {
+        showChoices(title: "Categoria de tags", anchor: scopeButton, choices: Self.scopes) { [weak self] value, label in
+            guard let self = self else { return }
+            self.scope = value
+            self.scopeButton.setTitle(label + " ▾", for: .normal)
+            self.letterButton.isEnabled = self.query.isEmpty && value != "type" && value != "language"
+            self.resetList()
+        }
+    }
+
+    @objc private func letterTapped() {
+        let letters = "abcdefghijklmnopqrstuvwxyz".map { (String($0), String($0).uppercased()) }
+        showChoices(title: "Letra inicial", anchor: letterButton, choices: letters + [("123", "123 / outras")]) { [weak self] value, label in
+            guard let self = self else { return }
+            self.initial = value
+            self.letterButton.setTitle(label + " ▾", for: .normal)
+            self.resetList()
+        }
+    }
+
+    private func showChoices(
+        title: String, anchor: UIView, choices: [(String, String)],
+        selection: @escaping (String, String) -> Void
+    ) {
+        search.resignFirstResponder()
+        let dialog = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+        for (value, label) in choices {
+            dialog.addAction(UIAlertAction(title: label, style: .default) { _ in selection(value, label) })
+        }
+        dialog.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        dialog.popoverPresentationController?.sourceView = anchor
+        dialog.popoverPresentationController?.sourceRect = anchor.bounds
+        present(dialog, animated: true)
+    }
+
+    @objc private func saveTapped() {
+        let callback = onSave
+        let selected = included
+        let rejected = excluded
+        dismiss(animated: true) { callback(selected, rejected) }
+    }
+
+    @objc private func cancelTapped() { dismiss(animated: true) }
+}
+
 // A custom iOS 12 UIKit bottom sheet replaces UIAlertController actionSheet.
 // It is full-screen dimmed even on iPad, and its content is vertically scrollable
 // on older 4-inch devices. Categories come solely from optional source metadata.
@@ -881,7 +1206,9 @@ private final class SourceDiscoverySheetViewController: UIViewController {
     var onApply: FilterCallback?
     var onRestoreHidden: (() -> Void)?
     var onRequestCanvasSample: (() -> Void)?
+    var tagIndexLoader: SourceTagIndexViewController.Loader?
 
+    private let indexedTagsButton = UIButton(type: .system)
     private let categories: [SourceBrowseCategory]
     private var selectedID: String?
     private var exclusions: Set<String>
@@ -1061,7 +1388,13 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         }
 
         if let options = remoteOptions {
-            if !options.tags.isEmpty {
+            if tagIndexLoader != nil {
+                updateIndexedTagsButton()
+                indexedTagsButton.contentHorizontalAlignment = .left
+                indexedTagsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                indexedTagsButton.addTarget(self, action: #selector(openIndexedTags), for: .touchUpInside)
+                content.addArrangedSubview(indexedTagsButton)
+            } else if !options.tags.isEmpty {
                 addSection(
                     title: "GÊNEROS E TAGS DA FONTE",
                     subtitle: options.allowsTagExclusions
@@ -1082,14 +1415,16 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                 choices: options.types.map { ($0, $0) },
                 selection: .remoteType
             )
-            addSection(
-                title: "STATUS",
-                subtitle: options.requiresSingleTypeStatus
-                    ? "Um status por vez. Nenhum marcado = todos."
-                    : "Selecione um ou mais status. Nenhum = todos.",
-                choices: options.statuses.map { ($0, $0) },
-                selection: .remoteStatus
-            )
+            if tagIndexLoader == nil || options.statuses != ["Todos"] {
+                addSection(
+                    title: "STATUS",
+                    subtitle: options.requiresSingleTypeStatus
+                        ? "Um status por vez. Nenhum marcado = todos."
+                        : "Selecione um ou mais status. Nenhum = todos.",
+                    choices: options.statuses.map { ($0, $0) },
+                    selection: .remoteStatus
+                )
+            }
             addSection(
                 title: "ORDENAR POR",
                 subtitle: "Sem seleção, use a ordenação da seção atual.",
@@ -1494,6 +1829,30 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         remoteSelection = SourceRemoteFilterSelection()
         refreshSelections()
         scroller.setContentOffset(.zero, animated: true)
+    }
+
+    private func updateIndexedTagsButton() {
+        let count = remoteSelection.includedTags.count + remoteSelection.excludedTags.count
+        let title = count == 0 ? "Buscar todas as tags" : "Buscar todas as tags · " + String(count) + " selecionadas"
+        indexedTagsButton.setTitle(title, for: .normal)
+    }
+
+    @objc private func openIndexedTags() {
+        guard let load = tagIndexLoader, let options = remoteOptions else { return }
+        let picker = SourceTagIndexViewController(
+            included: remoteSelection.includedTags,
+            excluded: remoteSelection.excludedTags,
+            allowsExclusions: options.allowsTagExclusions,
+            loader: load
+        ) { [weak self] included, excluded in
+            guard let self = self else { return }
+            self.remoteSelection.includedTags = included
+            self.remoteSelection.excludedTags = excluded
+            self.updateIndexedTagsButton()
+        }
+        let navigation = UINavigationController(rootViewController: picker)
+        navigation.modalPresentationStyle = .fullScreen
+        present(navigation, animated: true)
     }
 
     @objc private func closeTapped() {
