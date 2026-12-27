@@ -1,0 +1,49 @@
+name: Verify Build 73 Hitomi tag browser
+
+on:
+  push:
+    branches:
+      - ci/build73-hitomi-tags
+    paths:
+      - .github/workflows/build73-hitomi-tags-compile.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tag browser
+        uses: actions/checkout@v4
+        with:
+          ref: 3777aa54e098c04d1903e9e39aab54a9af24ec74
+          persist-credentials: false
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Create a temporary source snapshot
+        run: |
+          mkdir -p "$RUNNER_TEMP/wr71-owner-qa-source"
+          git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/wr71-owner-qa-source"
+      - name: Generate original app icon and pinned libwebp in temporary source
+        working-directory: ${{ runner.temp }}/wr71-owner-qa-source
+        run: |
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Compile WebReader for iOS 12 without signing
+        shell: bash
+        working-directory: ${{ runner.temp }}/wr71-owner-qa-source
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr71-cover-compile" \
+            CURRENT_PROJECT_VERSION=73 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            clean build > "$RUNNER_TEMP/wr71-cover-compile.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr71-cover-compile.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr71-cover-compile.log"
+          test -d "$RUNNER_TEMP/wr71-cover-compile/Build/Products/Release-iphoneos/MangaReader12.app"
