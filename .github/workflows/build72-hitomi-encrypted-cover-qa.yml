@@ -1,0 +1,127 @@
+name: WebReader Build 72 owner-authorized private cover QA
+
+on:
+  push:
+    branches:
+      - qa/build72-hitomi-covers
+    paths:
+      - ci/build72_hitomi_cover_qa_trigger.txt
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check owner-authorized one-shot trigger
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker=ci/build72_hitomi_cover_qa_trigger.txt
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git diff --name-only HEAD^ HEAD)" = "$marker"
+          test "$(sed -n '1p' "$marker")" = WEBREADER_BUILD72_OWNER_APPROVED_ENCRYPTED_QA_IPA_NO_INSTALL
+          test "$(sed -n '2p' "$marker")" = "$(git rev-parse HEAD^)"
+      - name: Prepare Xcode and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Compile unsigned WebReader for iOS 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr72-cover-build" CURRENT_PROJECT_VERSION=72 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
+            > "$RUNNER_TEMP/wr72-cover-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr72-cover-build.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr72-cover-build.log"
+      - name: Audit, sign and encrypt the QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/wr72-qa.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/Payload"
+          built="$RUNNER_TEMP/wr72-cover-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          app="$stage/Payload/MangaReader12.app"
+          /usr/bin/ditto "$built" "$app"
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as plist:
+              info = plistlib.load(plist)
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          assert info["CFBundleVersion"] == "72"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["CFBundleExecutable"] == "MangaReader12"
+          PY
+          test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
+          xcrun vtool -show-build "$app/MangaReader12" | grep -E '(minos|version) 12\.0'
+          /usr/bin/codesign --force --sign - --timestamp=none \
+            --entitlements ci/chimera_webreader_qa.entitlements "$app"
+          /usr/bin/codesign --verify --strict --verbose=2 "$app"
+          /usr/bin/codesign -d --entitlements :- "$app" > "$stage/actual-entitlements.plist"
+          python3 - "$stage/actual-entitlements.plist" ci/chimera_webreader_qa.entitlements <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as actual, open(sys.argv[2], "rb") as expected:
+              assert plistlib.load(actual) == plistlib.load(expected)
+          PY
+          cat > "$stage/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEQTCCAqmgAwIBAgIUMk4wOcnZP8z6p0Q+lyTlISK19zEwDQYJKoZIhvcNAQEL
+          BQAwMDEuMCwGA1UEAwwlV2ViUmVhZGVyIEJ1aWxkNzIgcHJpdmF0ZSBRQSB0cmFu
+          c2ZlcjAeFw0yNjEyMjcwMDA2MjVaFw0yNjEyMjkwMDA2MjVaMDAxLjAsBgNVBAMM
+          JVdlYlJlYWRlciBCdWlsZDcyIHByaXZhdGUgUUEgdHJhbnNmZXIwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQDJWvPesFPjbRF+z4Zwqowbu0ypq9omHf2u
+          bUlNeI6itQQViiWzRxmUam7CTqadYO4zfdHNa4BRi7Q2gXTLimCF7jdlCCPyEQah
+          9YHGP8foGDOAmFOq3G2jowIoJbzG1Q55c+mGaW7PnWnmubLNztGvZbG8s95M0vsX
+          O82Tvf2JDZTNahOnrIGO0oe+fyjC0Z52pPxxG0vUJ1NPyJ0ukQcVps7sG8GDgHgD
+          SygAV83CAMaXXUznkQhxvNhW2JDeRmwnyQvH09eAlJfRoZkLsCB3BU5N37OuDh4A
+          f1nmcMfVia2DMT3Oa0Qh4Zrbwr1SB0W6yKR8roxobZ2/MWIWTn6juFavsJ/dN4N5
+          DstklUIRbcMipfQRgq970vGfOIdw9k0qiAHks2ZVamky9aO9y23WS25lR3aW6177
+          2CQb2bhm09+aPEtW+KpgJ79TDR1wW6mauSFOn355M7ZT0hNA5DlvoSFNmJaGmA0H
+          eTqVJwTSRieJXUR8WRcAkqjrwaPtFicCAwEAAaNTMFEwHQYDVR0OBBYEFJN19F2Y
+          VGwDOFicnipd6pcGlOSUMB8GA1UdIwQYMBaAFJN19F2YVGwDOFicnipd6pcGlOSU
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBADX0AJoJfoNf7PhZ
+          klSqx1M4CpwVEiwPaz4PQg7UGc9tMly/KWzYdeEUuUMv5XX0IbQq/Qs+nzXaMLqI
+          IlxcHbpY/tqqO+Arzmz7PzktXthG8YnWLdnl9LppXgs0GcwxqTNTKeUWPxM5Ijlo
+          +F2cacRERwTw24cipOTR8psL7FcWaVhYQ71zdDGI4ybKJ/Fkq9Tl6qT47q87Q0LG
+          G1DMWYOvajoJ8vQHikGeC1snZb3UsDdkPKdWQkippZbugIVbdy7IajWiUpMjH3jX
+          d1IKRWJbKY45Cyg3wWDQURnzvsKYSWrH1mFP9hahXO/ZqcHCIFt37rlpDVTc+bHY
+          F+db/1NJzaQP73sZWkVNf4HQh/nU4s21gR7ROlusUmLMpZVuX3hu0I7wDxAAAnle
+          waICVhHHXCOgZaN6mxMkwl6IO/sxB9B27CNIPL9yjHmbtYH0Zs7G6wudGISoEKqY
+          0laZBP4khXbpNICDp1GYfJy9J0QhFUYOfVvoFgJXWvig858JNQ==
+          -----END CERTIFICATE-----
+          PEM
+          (
+            cd "$stage"
+            /usr/bin/zip -qry WebReader-Build72-Hitomi-Capas-iOS12-adhoc.ipa Payload
+            /usr/bin/unzip -tq WebReader-Build72-Hitomi-Capas-iOS12-adhoc.ipa
+          )
+          shasum -a 256 "$stage/WebReader-Build72-Hitomi-Capas-iOS12-adhoc.ipa"
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm \
+            -in "$stage/WebReader-Build72-Hitomi-Capas-iOS12-adhoc.ipa" \
+            -outform DER -out "$RUNNER_TEMP/WebReader-Build72-Hitomi-Capas.ipa.cms" \
+            -recip "$stage/recipient.pem" \
+            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - name: Upload only the encrypted package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebReader-Build72-Hitomi-Capas-encrypted
+          path: ${{ runner.temp }}/WebReader-Build72-Hitomi-Capas.ipa.cms
+          retention-days: 1
+          if-no-files-found: error
