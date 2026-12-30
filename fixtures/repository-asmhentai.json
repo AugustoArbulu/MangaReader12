@@ -5,17 +5,17 @@
     {
       "id": "kei.asmhentai.all",
       "name": "AsmHentai",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "lang": "all",
       "author": "WebReader (adaptação da extensão Keiyoushi)",
-      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/8aaf47fea8f7493922d7eeec32e076e55ee07929/fixtures/source-asmhentai.js",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/6ced393c75fb7888e5bfb8a99b6bf2cffc05f11a/fixtures/source-asmhentai.js",
       "apiVersion": 1,
       "minAppVersion": "0.1.0",
       "domains": [
         "asmhentai.com"
       ],
       "nsfw": true,
-      "sha256": "c0e251f12302274cb6ed980c276c260fe31b54a287dbc8e4bf833eff8b28ba9f"
+      "sha256": "305f48ca2636f7958c46c1561bd2bb40c50378f1f869a98664930b32f50aaa07"
     }
   ]
 }
