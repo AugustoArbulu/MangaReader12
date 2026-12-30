@@ -1,0 +1,116 @@
+name: WebReader Build 74 repository management QA
+
+on:
+  push:
+    branches:
+      - qa/build74-repository-management
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Xcode and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Compile unsigned WebReader for iOS 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr74-repositories-build" CURRENT_PROJECT_VERSION=74 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
+            > "$RUNNER_TEMP/wr74-repositories-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr74-repositories-build.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr74-repositories-build.log"
+      - name: Audit, sign and encrypt the QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/wr74-qa.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/Payload"
+          built="$RUNNER_TEMP/wr74-repositories-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          app="$stage/Payload/MangaReader12.app"
+          /usr/bin/ditto "$built" "$app"
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as plist:
+              info = plistlib.load(plist)
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          assert info["CFBundleVersion"] == "74"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["CFBundleExecutable"] == "MangaReader12"
+          assert info["CFBundleDisplayName"] == "WebReader"
+          PY
+          test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
+          xcrun vtool -show-build "$app/MangaReader12" | grep -E '(minos|version) 12\.0'
+          /usr/bin/codesign --force --sign - --timestamp=none \
+            --entitlements ci/chimera_webreader_qa.entitlements "$app"
+          /usr/bin/codesign --verify --strict --verbose=2 "$app"
+          /usr/bin/codesign -d --entitlements :- "$app" > "$stage/actual-entitlements.plist"
+          python3 - "$stage/actual-entitlements.plist" ci/chimera_webreader_qa.entitlements <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as actual, open(sys.argv[2], "rb") as expected:
+              assert plistlib.load(actual) == plistlib.load(expected)
+          PY
+          cat > "$stage/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUTr5LFQc5eUyJgYLVFNv1sTEF1+QwDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweV2ViUmVhZGVyIEJ1aWxkIDc0IFFBIHRyYW5zZmVyMB4X
+          DTI2MTIzMDIyMTEzNFoXDTI3MDEwMjIyMTEzNFowKTEnMCUGA1UEAwweV2ViUmVh
+          ZGVyIEJ1aWxkIDc0IFFBIHRyYW5zZmVyMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAw8tfG8/eB7Zh1QkLiAyJIlzzcS9s3if6W+EuCWYSUhfcEs9mH/Je
+          gM61jKjQKuPdklrXCGGt8nqpRxNDqpmVuIIOvFxPSE9x2tpGQn8vVXLL5QFimMeX
+          MJIJKmfjHJa4CYdEqrmN/QFmis4aBLLCxGOrkBhJGiiudEdhqynci8i1n1iIuTRA
+          TOZjSmx9YQ+EifT/1Tnt9j3GsPcK8VAP8cart5/rUZ6XGkiClgXqeT9jU7yBHCOA
+          vV+Gxlb/hmgXG5ezLoXT7JeFT3gydK9g7bbDC5w/fa8PcdBKL4KeCI+8Y3ah/OJR
+          VGnJMr/amaB5Nxwps/prV9mFFxYJlWfEQwZyXrFMfUDEZHdvF6l5g0vmjLoTXyn8
+          wXTt/3yux4llto0SPzHHBfEl5UQvikY0G4f8WgIc18I7PUNo+zsfWBzzZjqCDfTr
+          Lf1LVI6nUUgQalRnfuoVKhVcxXHHIWijYnO5iW+gTTii41PXkeVJNIY1/3Ws1l5J
+          sdPrJx+/AZ79AgMBAAGjUzBRMB0GA1UdDgQWBBT8daA3NnwG6naDTDmThobiw5rj
+          3DAfBgNVHSMEGDAWgBT8daA3NnwG6naDTDmThobiw5rj3DAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBdsOmBXBqnUA+wXkAKsnPPWrPbZszl/7By
+          b5GvtDwhWnaXLKJNCVCZCe0m09MUncExa6wdsdIUmRsEjt2wF4LQItYoUa5z+CD+
+          fbeaTheBZ65IcbsGCKbhKKAlaJ1HZHookknAnPvQ5qjpI3BTE1veSU0rrFgjWqKi
+          3pnEEuGv5VoOEAfBVcgmFqaaq1LtCepxfTmEWQAiZaCsR5dBhwIrRtMiBw2NEaJm
+          As6FMv8py5KbCz3VH8YqYI1AP3h1Ayb3TZ6sIqgXFJu21/cQIdj1xc8O2DeOLxKs
+          G4LBk0Z/g5k93Zt90z9180GD5qdSygrvDjgjuXuWmKiUqqRD1cH99poA5llQtmJE
+          jyVaFeUPkdBu2qcJ2e80qBJlw5oiLA09hxciPczNtKf4P+BjlBRs3J+1/15BaVzz
+          O3t8TzAW8eAFn7QQJRfZZrV7ckCTY+oM2RH2eiEvSErwunInOzha082pt4TGE/nJ
+          zXROX9Fu5ljmwOmzdt28v/mV9mKtFTU=
+          -----END CERTIFICATE-----
+          PEM
+          (
+            cd "$stage"
+            /usr/bin/zip -qry WebReader-Build74-Repository-Management-iOS12-adhoc.ipa Payload
+            /usr/bin/unzip -tq WebReader-Build74-Repository-Management-iOS12-adhoc.ipa
+          )
+          shasum -a 256 "$stage/WebReader-Build74-Repository-Management-iOS12-adhoc.ipa"
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm \
+            -in "$stage/WebReader-Build74-Repository-Management-iOS12-adhoc.ipa" \
+            -outform DER -out "$RUNNER_TEMP/WebReader-Build74-Repository-Management.ipa.cms" \
+            -recip "$stage/recipient.pem" \
+            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - name: Upload only the encrypted package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebReader-Build74-Repository-Management-encrypted
+          path: ${{ runner.temp }}/WebReader-Build74-Repository-Management.ipa.cms
+          retention-days: 1
+          if-no-files-found: error

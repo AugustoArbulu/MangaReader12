@@ -182,33 +182,7 @@ final class ExploreViewController: UITableViewController {
             return
         }
 
-        let sheet = UIAlertController(
-            title: "Adicionar repositório",
-            message: nil,
-            preferredStyle: .actionSheet
-        )
-
-        sheet.addAction(UIAlertAction(
-            title: "Repositório demo do WebReader",
-            style: .default
-        ) { [weak self] _ in
-            self?.addRepository(url: SourceLifecycleManager.demoRepositoryURL)
-        })
-
-        sheet.addAction(UIAlertAction(
-            title: "Inserir URL HTTPS",
-            style: .default
-        ) { [weak self] _ in
-            self?.showRepositoryURLPrompt()
-        })
-
-        sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
-
-        if let popover = sheet.popoverPresentationController {
-            popover.barButtonItem = navigationItem.rightBarButtonItem
-        }
-
-        present(sheet, animated: true)
+        showRepositoryURLPrompt()
     }
 
     private func showRepositoryURLPrompt() {
@@ -1480,7 +1454,11 @@ final class RepositoryCatalogViewController: UITableViewController {
     private let manager: SourceLifecycleManager
     private let repositoryURL: String
     private var refreshResult: RepositoryRefreshResult?
-    private var loading = false
+    private var loading = false {
+        didSet {
+            navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = !loading }
+        }
+    }
 
     init(manager: SourceLifecycleManager, repositoryURL: String) {
         self.manager = manager
@@ -1503,11 +1481,19 @@ final class RepositoryCatalogViewController: UITableViewController {
             forCellReuseIdentifier: SourceIconCell.reuseIdentifier
         )
         applyTheme()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
+        let refreshButton = UIBarButtonItem(
             barButtonSystemItem: .refresh,
             target: self,
             action: #selector(refreshTapped)
         )
+        let removeButton = UIBarButtonItem(
+            title: "Remover",
+            style: .plain,
+            target: self,
+            action: #selector(removeRepositoryTapped)
+        )
+        removeButton.accessibilityLabel = "Remover repositório"
+        navigationItem.rightBarButtonItems = [refreshButton, removeButton]
         refreshCatalog()
     }
 
@@ -1515,19 +1501,35 @@ final class RepositoryCatalogViewController: UITableViewController {
         refreshCatalog()
     }
 
+    @objc private func removeRepositoryTapped() {
+        guard !loading else { return }
+        let alert = UIAlertController(
+            title: "Remover repositório?",
+            message: "O catálogo será removido de Explorar. As fontes instaladas continuam disponíveis.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Remover", style: .destructive) { [weak self] _ in
+            guard let self = self, !self.loading else { return }
+            do {
+                try self.manager.removeRepository(url: self.repositoryURL)
+                self.navigationController?.popViewController(animated: true)
+            } catch {
+                self.showError(error)
+            }
+        })
+        present(alert, animated: true)
+    }
+
     private func refreshCatalog() {
         guard !loading else { return }
         loading = true
         navigationItem.prompt = "Atualizando catálogo…"
-        navigationItem.rightBarButtonItem?.isEnabled = false
-
         manager.refreshRepository(url: repositoryURL) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.loading = false
                 self.navigationItem.prompt = nil
-                self.navigationItem.rightBarButtonItem?.isEnabled = true
-
                 switch result {
                 case .success(let value):
                     self.refreshResult = value
