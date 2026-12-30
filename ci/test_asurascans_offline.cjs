@@ -12,7 +12,7 @@ const catalog=JSON.parse(fs.readFileSync(path.join(__dirname,
 const manifest=catalog.sources[0];
 assert.equal(catalog.sources.length,1);
 assert.equal(manifest.id,'kei.asurascans.en');
-assert.equal(manifest.version,'0.1.3');
+assert.equal(manifest.version,'0.1.4');
 assert.deepEqual(manifest.domains,['asurascans.com','api.asurascans.com','cdn.asurascans.com']);
 assert.equal(crypto.createHash('sha256').update(script).digest('hex'),manifest.sha256);
 assert(!/access_token|X-Page-Token|Authorization:|cloudflare|bypass|webdriver/i.test(script));
@@ -155,14 +155,18 @@ async function main(){
  assert.deepEqual(Array.from(options.statuses),
    ['Ongoing','Completed','Hiatus','Dropped','Axed']);
  assert.equal(options.supportsTagExclusions,false);
+ assert.equal(options.supportsTagIndex,true);
+ assert.equal(options.tagAliases.Romance,'tag:Romance');
  assert.equal(options.singleTypeStatus,true);
  assert.equal(r.calls[3].url,BASE+'/browse');
  const optionsAgain=await r.call('filterOptions');
  assert.equal(optionsAgain.tags.length,4);
  assert.equal(r.calls.length,4,'public genre options are cached per runtime');
+ const indexed=await r.call('tagIndex','tags','a','mance',0);
+ assert.deepEqual(Array.from(indexed.items, entry=>entry.term),['tag:Romance']);
 
  const filtered=await r.call('search','Sample',2,{
-   includedTags:['Romance','Action'],excludedTags:[],
+   browseCategory:'latest',includedTags:['tag:Romance','Action'],excludedTags:[],
    types:['Manhwa'],statuses:['Completed'],
    sort:'Rating',order:'Ascending'
  });
@@ -175,6 +179,7 @@ async function main(){
  assert.equal(filteredURL.searchParams.get('status'),'completed');
  assert.equal(filteredURL.searchParams.get('sort'),'rating');
  assert.equal(filteredURL.searchParams.get('order'),'asc');
+ assert.equal(filteredURL.searchParams.has('browseCategory'),false);
  const orderOnly=await r.call('search','',1,{
    includedTags:[],excludedTags:[],types:[],statuses:[],
    sort:'A-Z',order:'Descending'

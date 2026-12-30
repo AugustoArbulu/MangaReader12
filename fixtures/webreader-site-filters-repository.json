@@ -1,0 +1,41 @@
+{
+  "name": "WebReader — Asura Scans e Weeb Central",
+  "apiVersion": 1,
+  "sources": [
+    {
+      "id": "kei.asurascans.en",
+      "name": "Asura Scans EN (experimental)",
+      "version": "0.1.4",
+      "lang": "en",
+      "author": "MangaReader12 non-official port; upstream reference Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e47fba15ab47365352844304aa64ee5835e5173d/fixtures/keiyoushi-asurascans-en.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "asurascans.com",
+        "api.asurascans.com",
+        "cdn.asurascans.com"
+      ],
+      "nsfw": false,
+      "sha256": "d673e1da96c83215b3a60dfbf5cd7f84d29b6deb9c4baf47e1a86dcc2a53aee8"
+    },
+    {
+      "id": "kei.weebcentral.en",
+      "name": "WeebCentral EN (experimental)",
+      "version": "0.1.7",
+      "lang": "en",
+      "author": "Unofficial MangaReader12 port; reference: Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e47fba15ab47365352844304aa64ee5835e5173d/fixtures/keiyoushi-weebcentral-en.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "weebcentral.com",
+        "temp.compsci88.com",
+        "hot.planeptune.us",
+        "official.lowee.us"
+      ],
+      "nsfw": true,
+      "sha256": "dde836ede7b89d4ab83a95ec8d1e607b2b6479dbf4b023c6635e3a2f7f65f011"
+    }
+  ]
+}

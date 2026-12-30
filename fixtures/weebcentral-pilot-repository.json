@@ -5,10 +5,10 @@
     {
       "id": "kei.weebcentral.en",
       "name": "WeebCentral EN (experimental)",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "lang": "en",
       "author": "Unofficial MangaReader12 port; reference: Keiyoushi (Apache-2.0)",
-      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/main/fixtures/keiyoushi-weebcentral-en.js",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e47fba15ab47365352844304aa64ee5835e5173d/fixtures/keiyoushi-weebcentral-en.js",
       "apiVersion": 1,
       "minAppVersion": "0.1.0",
       "domains": [
@@ -18,7 +18,7 @@
         "official.lowee.us"
       ],
       "nsfw": true,
-      "sha256": "e1babdd3d4cdccadcbdaa0a79a528193081b680033143bc1510a88fdaaf94a84"
+      "sha256": "dde836ede7b89d4ab83a95ec8d1e607b2b6479dbf4b023c6635e3a2f7f65f011"
     }
   ]
 }

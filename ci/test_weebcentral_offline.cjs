@@ -13,10 +13,10 @@ const catalog = JSON.parse(fs.readFileSync(path.join(__dirname,
 assert.equal(catalog.sources.length, 1, 'isolated pilot must contain one source');
 const candidate = catalog.sources[0];
 assert.equal(candidate.id, 'kei.weebcentral.en');
-assert.equal(candidate.version, '0.1.6');
+assert.equal(candidate.version, '0.1.7');
 assert.deepEqual(candidate.domains, ['weebcentral.com', 'temp.compsci88.com', 'hot.planeptune.us', 'official.lowee.us']);
-assert.equal(candidate.script,
-  'https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/main/fixtures/keiyoushi-weebcentral-en.js');
+assert.match(candidate.script,
+  /^https:\/\/raw\.githubusercontent\.com\/AugustoArbulu\/MangaReader12\/(?:main|[a-f0-9]{40})\/fixtures\/keiyoushi-weebcentral-en\.js$/);
 assert.equal(crypto.createHash('sha256').update(script, 'utf8').digest('hex'),
   candidate.sha256, 'script and pilot manifest integrity mismatch');
 const BASE = 'https://weebcentral.com';
@@ -157,7 +157,7 @@ async function main() {
   const r = mock();
   const meta = await r.call('metadata');
   assert.equal(meta.id, 'kei.weebcentral.en');
-  assert.equal(meta.version, '0.1.6');
+  assert.equal(meta.version, '0.1.7');
 
   const popular = await r.call('popular', 1);
   assert.equal(popular.items.length, 2);
@@ -167,14 +167,6 @@ async function main() {
   assert.match(r.calls[0].url,/sort=Popularity/);
   assert.match(r.calls[0].url,/offset=0/);
 
-  const options = await r.call('filterOptions');
-  assert.equal(options.tags.length,38);
-  assert(options.tags.includes('Romance'));
-  assert(options.tags.includes('Yuri'));
-  assert(options.tags.includes('Yaoi'));
-  assert(options.tags.includes('Horror'));
-  assert.deepEqual(Array.from(options.types), ['Manga','Manhwa','Manhua','OEL']);
-
   const searched = await r.call('search', 'Alpha', 2, []);
   assert.equal(searched.items.length, 2);
   assert.match(r.calls[1].url,/text=Alpha/);
@@ -182,12 +174,46 @@ async function main() {
   assert.match(r.calls[1].url,/offset=32/);
   assert.equal(r.calls[1].method, 'GET');
   assert.equal(r.calls[1].headers.Accept, 'text/html');
+
+  const fromForm = runtime({
+    http(url) {
+      assert.equal(url, BASE + '/search');
+      return 'FILTERS';
+    },
+    dom(html, spec) {
+      assert.equal(html, 'FILTERS');
+      assert.match(spec.tags.selector, /included_tag/);
+      const choice = value => item('', {value});
+      return {
+        tags: [choice('Adventure'), choice('Romance'), choice('Romance')],
+        types: [choice('Manhwa')],
+        statuses: [choice('Ongoing')],
+        sorts: [choice('Latest Updates')]
+      };
+    }
+  });
+  const options = await fromForm.call('filterOptions');
+  assert.equal(options.supportsTagIndex, true);
+  assert.equal(options.supportsTagExclusions, true);
+  assert.deepEqual(Array.from(options.tags), ['Adventure','Romance']);
+  assert.deepEqual(Array.from(options.types), ['Manhwa']);
+  assert.equal(options.tagAliases.Romance, 'tag:Romance');
+  const indexed = await fromForm.call('tagIndex','tags','a','mance',0);
+  assert.deepEqual(Array.from(indexed.items, entry => entry.term), ['tag:Romance']);
+  await fromForm.call('filterOptions');
+  assert.equal(fromForm.calls.length, 1);
+  const unavailable = runtime({
+    http() { return {ok:false,status:403}; }
+  });
+  const fallbackOptions = await unavailable.call('filterOptions');
+  assert.equal(fallbackOptions.tags.length,38);
   // Server-side tri-state filters operate on the full remote catalog,
   // rather than dropping tagged rows after paginating the search result.
   const beforeFilters = r.calls.length;
   const selected = {
-    includedTags:['Romance','Fantasy'],
-    excludedTags:['Horror','Yaoi','Yuri','Hentai','Shoujo Ai'],
+    browseCategory:'popular',
+    includedTags:['tag:Romance','Fantasy'],
+    excludedTags:['tag:Horror','Yaoi','Yuri','Hentai','Shoujo Ai'],
     types:['Manhwa','Manga'],
     statuses:['Ongoing','Hiatus'],
     sort:'Latest Updates',
@@ -207,6 +233,7 @@ async function main() {
   assert.deepEqual(filteredURL.searchParams.getAll('included_type'),['Manhwa','Manga']);
   assert.deepEqual(filteredURL.searchParams.getAll('included_status'),['Ongoing','Hiatus']);
   assert.equal(filteredURL.searchParams.has('included_tags'),false);
+  assert.equal(filteredURL.searchParams.has('browseCategory'),false);
   const beforeInvalid = r.calls.length;
   const invalidCases = [
     {excludedTags:['InvalidTag']},

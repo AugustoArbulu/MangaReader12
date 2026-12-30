@@ -5,10 +5,10 @@
     {
       "id": "kei.asurascans.en",
       "name": "Asura Scans EN (experimental)",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "lang": "en",
       "author": "MangaReader12 non-official port; upstream reference Keiyoushi (Apache-2.0)",
-      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/main/fixtures/keiyoushi-asurascans-en.js",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e47fba15ab47365352844304aa64ee5835e5173d/fixtures/keiyoushi-asurascans-en.js",
       "apiVersion": 1,
       "minAppVersion": "0.1.0",
       "domains": [
@@ -17,7 +17,7 @@
         "cdn.asurascans.com"
       ],
       "nsfw": false,
-      "sha256": "7e14ab5937adf39dd60927b6c9149f39432c5bc3cbe5820010f566d932697e83"
+      "sha256": "d673e1da96c83215b3a60dfbf5cd7f84d29b6deb9c4baf47e1a86dcc2a53aee8"
     }
   ]
 }
