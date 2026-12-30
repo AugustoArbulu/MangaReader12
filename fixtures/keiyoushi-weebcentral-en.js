@@ -7,7 +7,7 @@
 
   var base = 'https://weebcentral.com';
   var sourceId = 'kei.weebcentral.en';
-  var version = '0.1.6';
+  var version = '0.1.7';
   var FETCH_LIMIT = 32;
   var hostRE = /^https:\/\/(?:www\.)?weebcentral\.com(?=\/|[?#]|$)/i;
   // Exact media CDN hosts: covers from documented fixtures, and
@@ -124,8 +124,7 @@
       ? num : 1;
   }
 
-  // Keiyoushi Filters.kt (2026-11-03): public server-side search filters.
-  // All values are enumerated; never send arbitrary user-provided parameters.
+  // Keiyoushi Filters.kt supplies a fallback if the public form is unavailable.
   var filterTags = [
     'Action', 'Adult', 'Adventure', 'Comedy', 'Doujinshi', 'Drama',
     'Ecchi', 'Fantasy', 'Gender Bender', 'Harem', 'Hentai', 'Historical',
@@ -141,24 +140,83 @@
     'Best Match', 'Alphabet', 'Popularity', 'Subscribers',
     'Recently Added', 'Latest Updates'
   ];
-  function filterOptions() {
+  var filterOptionsCache = null;
+  var filterOptionWaiters = [];
+  function readFilterValues(dom, group, fallback) {
+    var values = [];
+    entries(dom, group).forEach(function (row) {
+      var value = attr(row, 'value').trim();
+      if (/^[A-Za-z][A-Za-z0-9 .'-]{0,49}$/.test(value) &&
+          value !== 'Any' && values.indexOf(value) === -1) values.push(value);
+    });
+    return values.length ? values : fallback;
+  }
+  function filterOptions(done) {
+    if (filterOptionsCache) { done(filterOptionsCache); return; }
+    filterOptionWaiters.push(done);
+    if (filterOptionWaiters.length > 1) return;
+
+    function finish(dom) {
+      filterTags = readFilterValues(dom, 'tags', filterTags);
+      filterTypes = readFilterValues(dom, 'types', filterTypes);
+      filterStatuses = readFilterValues(dom, 'statuses', filterStatuses);
+      filterSorts = readFilterValues(dom, 'sorts', filterSorts);
+      var options = currentFilterOptions();
+      if (!dom.__sourceError) filterOptionsCache = options;
+      var waiters = filterOptionWaiters;
+      filterOptionWaiters = [];
+      waiters.forEach(function (callback) { callback(options); });
+    }
+
+    request(base + '/search', function (resp) {
+      if (resp.__sourceError) { finish(resp); return; }
+      select(resp.body, {
+        tags: {selector:'input[name="included_tag"][value], input[name="excluded_tag"][value]'},
+        types: {selector:'input[name="included_type"][value]'},
+        statuses: {selector:'input[name="included_status"][value]'},
+        sorts: {selector:'input[name="sort"][value], select[name="sort"] option[value]'}
+      }, finish);
+    });
+  }
+  function currentFilterOptions() {
+    var aliases = {};
+    filterTags.forEach(function (name) { aliases[name] = 'tag:' + name; });
     return {
-      tags: filterTags.slice(), types: filterTypes.slice(),
-      statuses: filterStatuses.slice(), sorts: filterSorts.slice()
+      tags: filterTags.slice(0, 60), types: filterTypes.slice(0, 16),
+      statuses: filterStatuses.slice(0, 16), sorts: filterSorts.slice(0, 16),
+      supportsTagIndex: true, supportsTagExclusions: true, tagAliases: aliases
     };
   }
-  function parseFilterList(filter, name, allowed, max) {
+  function tagIndex(scope, initial, query, offset) {
+    if (scope !== 'tags' && scope !== 'tag') return {items:[], nextOffset:null};
+    var needle = String(query || '').trim().toLowerCase();
+    var prefix = String(initial || '').toLowerCase();
+    var start = Math.max(0, Math.floor(Number(offset)) || 0);
+    var matches = filterTags.slice().sort().filter(function (name) {
+      var key = name.toLowerCase();
+      if (needle) return key.indexOf(needle) !== -1;
+      if (prefix === '123') return !/^[a-z]/.test(key);
+      return key.indexOf(prefix) === 0;
+    });
+    var end = start + 40;
+    return {items:matches.slice(start, end).map(function (name) {
+      return {term:'tag:' + name, name:name, namespace:'Tag'};
+    }), nextOffset:end < matches.length ? end : null};
+  }
+  function parseFilterList(filter, name, allowed, max, indexed) {
     var value = filter[name];
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value) || value.length > max) throw new Error('Invalid '+ name);
     var result = [];
     for (var i = 0; i < value.length; i++) {
-      if (typeof value[i] !== 'string' ||
-          allowed.indexOf(value[i]) === -1 ||
-          result.indexOf(value[i]) !== -1) {
+      var option = value[i];
+      if (indexed && typeof option === 'string') option = option.replace(/^tag:/, '');
+      if (typeof option !== 'string' ||
+          allowed.indexOf(option) === -1 ||
+          result.indexOf(option) !== -1) {
         throw new Error('Invalid '+ name);
       }
-      result.push(value[i]);
+      result.push(option);
     }
     return result;
   }
@@ -171,13 +229,14 @@
     }
     if (typeof filters !== 'object') throw new Error('Invalid source filters');
     var keys = Object.keys(filters);
-    var allowedKeys = ['includedTags','excludedTags','types','statuses','sort','order'];
+    // browseCategory belongs to WebReader, not the site's query string.
+    var allowedKeys = ['browseCategory','includedTags','excludedTags','types','statuses','sort','order'];
     for (var k = 0; k < keys.length; k++) {
       if (allowedKeys.indexOf(keys[k]) < 0) throw new Error('Unknown filter: ' + keys[k]);
     }
     var result = {
-      includedTags:parseFilterList(filters,'includedTags',filterTags,filterTags.length),
-      excludedTags:parseFilterList(filters,'excludedTags',filterTags,filterTags.length),
+      includedTags:parseFilterList(filters,'includedTags',filterTags,filterTags.length,true),
+      excludedTags:parseFilterList(filters,'excludedTags',filterTags,filterTags.length,true),
       types:parseFilterList(filters,'types',filterTypes,filterTypes.length),
       statuses:parseFilterList(filters,'statuses',filterStatuses,filterStatuses.length),
       sort:null, order:null
@@ -191,6 +250,8 @@
       if (typeof filters.sort !== 'string' ||
           filterSorts.indexOf(filters.sort) < 0) throw new Error('Invalid sort');
       result.sort=filters.sort;
+    } else if (filters.browseCategory === 'latest') {
+      result.sort='Latest Updates';
     }
     if (filters.order != null && filters.order !== '') {
       if (filters.order !== 'Ascending' && filters.order !== 'Descending') {
@@ -454,6 +515,7 @@
     },
     popular: function (page, done) { listing(page, '', 'Popularity', done); },
     filterOptions: filterOptions,
+    tagIndex: tagIndex,
     search: function (query, page, filters, done) {
       listing(page, query,
         query && String(query).trim() ? 'Best Match' : 'Popularity', done, filters);

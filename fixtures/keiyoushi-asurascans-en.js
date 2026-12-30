@@ -9,7 +9,7 @@
   var site = 'https://asurascans.com';
   var api = 'https://api.asurascans.com/api';
   var sourceID = 'kei.asurascans.en';
-  var version = '0.1.3';
+  var version = '0.1.4';
   var PER_PAGE = 20;
   var siteRE = /^https:\/\/(?:www\.)?asurascans\.com(?=\/|[?#]|$)/i;
   var apiRE = /^https:\/\/api\.asurascans\.com(?=\/|[?#]|$)/i;
@@ -347,12 +347,14 @@
     filterWaiters = [done];
     function complete(tags, mapping) {
       genreSlugByName = mapping || {};
+      var aliases = {};
+      tags.forEach(function (name) { aliases[name] = 'tag:' + name; });
       cachedFilterOptions = {
-        tags:tags,
+        tags:tags.slice(0, 60),
         types:defaultFilterOptions.types.slice(),
         statuses:defaultFilterOptions.statuses.slice(),
         sorts:defaultFilterOptions.sorts.slice(),
-        supportsTagExclusions:false,
+        supportsTagExclusions:false, supportsTagIndex:true, tagAliases:aliases,
         singleTypeStatus:true
       };
       var callbacks = filterWaiters;filterWaiters = null;
@@ -371,7 +373,7 @@
             complete([],{});return;
           }
           var tags=[],mapping={};
-          for (var i=0;i<available.length&&tags.length<60;i++) {
+          for (var i=0;i<available.length;i++) {
             var value=available[i];
             if (!value || typeof value.name!=='string' ||
                 typeof value.slug!=='string') continue;
@@ -387,6 +389,27 @@
     });
   }
 
+  function tagIndex(scope, initial, query, offset, done) {
+    if (scope !== 'tags' && scope !== 'tag') {
+      done({items:[], nextOffset:null});return;
+    }
+    genreFilterOptions(function () {
+      var needle = String(query || '').trim().toLowerCase();
+      var prefix = String(initial || '').toLowerCase();
+      var start = Math.max(0, Math.floor(Number(offset)) || 0);
+      var matches = Object.keys(genreSlugByName).sort().filter(function (name) {
+        var key = name.toLowerCase();
+        if (needle) return key.indexOf(needle) !== -1;
+        if (prefix === '123') return !/^[a-z]/.test(key);
+        return key.indexOf(prefix) === 0;
+      });
+      var end = start + 40;
+      done({items:matches.slice(start, end).map(function (name) {
+        return {term:'tag:' + name, name:name, namespace:'Gênero'};
+      }), nextOffset:end < matches.length ? end : null});
+    });
+  }
+
   function validateSearchFilters(rawFilters, fallbackSort) {
     if (rawFilters == null) rawFilters = [];
     if (Object.prototype.toString.call(rawFilters) === '[object Array]') {
@@ -398,7 +421,7 @@
       throw new Error('Invalid Asura filter selection');
     }
     var keys=Object.keys(rawFilters),allowed=[
-      'includedTags','excludedTags','types','statuses','sort','order'
+      'browseCategory','includedTags','excludedTags','types','statuses','sort','order'
     ];
     for (var k=0;k<keys.length;k++) {
       if (allowed.indexOf(keys[k])===-1) throw new Error('Unknown Asura filter key');
@@ -423,7 +446,11 @@
     var mapSort = {'Latest Updates':'latest','Popularity':'popular',
       'Rating':'rating','A-Z':'title','Recently Added':'update',
       'Best Match':'latest'};
-    var sort=rawFilters.sort==null ? fallbackSort : rawFilters.sort;
+    // Build 73 sends the current UI category along with the explicit sort.
+    // The category sets a default only and never goes to the site's API.
+    var sort=rawFilters.sort==null
+      ? (rawFilters.browseCategory==='latest' ? 'Latest Updates' : fallbackSort)
+      : rawFilters.sort;
     var order=rawFilters.order==null ? 'Descending' : rawFilters.order;
     if (typeof sort!=='string' ||
         !Object.prototype.hasOwnProperty.call(mapSort,sort) ||
@@ -436,10 +463,11 @@
     }
     var slugs=[];
     for (var g=0;g<included.length;g++) {
-      if(!Object.prototype.hasOwnProperty.call(genreSlugByName,included[g])) {
+      var genre=included[g].replace(/^tag:/,'');
+      if(!Object.prototype.hasOwnProperty.call(genreSlugByName,genre)) {
         throw new Error('Asura genre filter unavailable; reload public genres');
       }
-      slugs.push(genreSlugByName[included[g]]);
+      if(slugs.indexOf(genreSlugByName[genre])===-1) slugs.push(genreSlugByName[genre]);
     }
     return {
       sort:mapSort[sort],order:order==='Ascending'?'asc':'desc',
@@ -567,6 +595,7 @@
     };},
     popular:function(page,done){searchList(page,'','popular',done,[]);},
     filterOptions:genreFilterOptions,
+    tagIndex:tagIndex,
     search:function(query,page,filters,done){
       searchList(page,query || '',query ? 'latest':'popular',done,filters);
     },
