@@ -1,0 +1,137 @@
+{
+  "name": "WebReader",
+  "apiVersion": 1,
+  "sources": [
+    {
+      "id": "kei.asmhentai.all",
+      "name": "AsmHentai",
+      "version": "1.1.0",
+      "lang": "all",
+      "author": "WebReader (adaptação da extensão Keiyoushi)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/6ced393c75fb7888e5bfb8a99b6bf2cffc05f11a/fixtures/source-asmhentai.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "asmhentai.com"
+      ],
+      "nsfw": true,
+      "sha256": "305f48ca2636f7958c46c1561bd2bb40c50378f1f869a98664930b32f50aaa07"
+    },
+    {
+      "id": "kei.asurascans.en",
+      "name": "Asura Scans EN (experimental)",
+      "version": "0.1.4",
+      "lang": "en",
+      "author": "WebReader non-official port; upstream reference Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e47fba15ab47365352844304aa64ee5835e5173d/fixtures/keiyoushi-asurascans-en.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "asurascans.com",
+        "api.asurascans.com",
+        "cdn.asurascans.com"
+      ],
+      "nsfw": false,
+      "sha256": "d673e1da96c83215b3a60dfbf5cd7f84d29b6deb9c4baf47e1a86dcc2a53aee8"
+    },
+    {
+      "id": "local.hitomi",
+      "name": "Hitomi",
+      "version": "1.4.2",
+      "lang": "all",
+      "author": "WebReader",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e3ee936363e212feecea3f45a09fa7a80211d654/hitomi-1.4.2.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "hitomi.la",
+        "ltn.gold-usergeneratedcontent.net",
+        "w1.gold-usergeneratedcontent.net",
+        "w2.gold-usergeneratedcontent.net",
+        "tn.gold-usergeneratedcontent.net"
+      ],
+      "nsfw": true,
+      "sha256": "1ea4c5149f085c57f5711555cc3a29a16cceb6aeec975ebf38e7b8c2d1738604"
+    },
+    {
+      "id": "kei.hotcomics",
+      "name": "HotComics (experimental)",
+      "version": "0.1.0",
+      "lang": "en",
+      "author": "Unofficial port by WebReader; upstream Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/1283a0614acf3a267e3daddcdafc6c0d0cf335a7/fixtures/keiyoushi-hotcomics.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "hotcomics.io"
+      ],
+      "nsfw": true,
+      "sha256": "b229ca5732bd2ac00cb69497ae7b5c513c97d1258385cf7b27d59d164776417a"
+    },
+    {
+      "id": "org.mangareader12.mangadex",
+      "name": "MangaDex (experimental)",
+      "version": "0.1.0",
+      "lang": "en",
+      "author": "WebReader (unofficial integration)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/1283a0614acf3a267e3daddcdafc6c0d0cf335a7/fixtures/source-mangadex.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "mangadex.org",
+        "mangadex.network"
+      ],
+      "nsfw": false,
+      "sha256": "38b360b0d08cfd7d2ecc204749408471a535b8f405a20ada4d5a50a894f78188"
+    },
+    {
+      "id": "kei.manhwa18net",
+      "name": "Manhwa18.net (experimental)",
+      "version": "0.1.0",
+      "lang": "en",
+      "author": "Unofficial port by WebReader; upstream Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/1283a0614acf3a267e3daddcdafc6c0d0cf335a7/fixtures/keiyoushi-manhwa18net.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "manhwa18.net"
+      ],
+      "nsfw": true,
+      "sha256": "b09fc193e4efb682372702dd1403326d0ec406145dac99fc352b08d94e5f158b"
+    },
+    {
+      "id": "kei.webtoons.en",
+      "name": "Webtoons.com EN (experimental)",
+      "version": "0.1.11",
+      "lang": "en",
+      "author": "Unofficial port by WebReader; upstream Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/1283a0614acf3a267e3daddcdafc6c0d0cf335a7/fixtures/keiyoushi-webtoons-en.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "webtoons.com",
+        "pstatic.net"
+      ],
+      "nsfw": false,
+      "sha256": "98eec4d4ebdc838c147c3ca2bcb2939f8808d4169c18ce5b7c6363572775da42"
+    },
+    {
+      "id": "kei.weebcentral.en",
+      "name": "WeebCentral EN (experimental)",
+      "version": "0.1.7",
+      "lang": "en",
+      "author": "Unofficial WebReader port; reference: Keiyoushi (Apache-2.0)",
+      "script": "https://raw.githubusercontent.com/AugustoArbulu/MangaReader12/e47fba15ab47365352844304aa64ee5835e5173d/fixtures/keiyoushi-weebcentral-en.js",
+      "apiVersion": 1,
+      "minAppVersion": "0.1.0",
+      "domains": [
+        "weebcentral.com",
+        "temp.compsci88.com",
+        "hot.planeptune.us",
+        "official.lowee.us"
+      ],
+      "nsfw": true,
+      "sha256": "dde836ede7b89d4ab83a95ec8d1e607b2b6479dbf4b023c6635e3a2f7f65f011"
+    }
+  ]
+}
