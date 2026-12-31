@@ -1761,7 +1761,7 @@ final class SettingsViewController: UITableViewController {
         _ tableView: UITableView,
         numberOfRowsInSection section: Int
     ) -> Int {
-        return 9
+        return 8
     }
 
     override func tableView(
@@ -1838,13 +1838,6 @@ final class SettingsViewController: UITableViewController {
             cell.selectionStyle = .none
 
         case 6:
-            cell.textLabel?.text = "Comix • teste do navegador"
-            cell.detailTextLabel?.text = "Abrir manualmente o site em WebKit (iOS 12)"
-            cell.accessoryType = .disclosureIndicator
-            cell.accessoryView = nil
-            cell.selectionStyle = .default
-
-        case 7:
             cell.textLabel?.text = "Atualizações do WebReader"
             cell.detailTextLabel?.text = "Versão instalada, releases assinados e novidades"
             cell.accessoryType = .disclosureIndicator
@@ -1905,12 +1898,6 @@ final class SettingsViewController: UITableViewController {
             )
 
         case 6:
-            navigationController?.pushViewController(
-                ComixBrowserProbeViewController(),
-                animated: true
-            )
-
-        case 7:
             navigationController?.pushViewController(
                 WebReaderAppUpdatesViewController(),
                 animated: true
