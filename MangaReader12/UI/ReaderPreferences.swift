@@ -90,6 +90,25 @@ enum ReaderWebtoonWidth: Int {
     }
 }
 
+enum ReaderImageCacheLimit: Int, CaseIterable {
+    case disabled = 0
+    case small = 32
+    case medium = 96
+    case standard = 192
+
+    var title: String {
+        return self == .disabled ? "Desativado" : "\(rawValue) MB"
+    }
+
+    var bytes: Int { return rawValue * 1024 * 1024 }
+}
+
+struct ReaderWorkPreferences: Codable {
+    var pageDirection: Int? = nil
+    var scaleMode: Int? = nil
+    var webtoonWidth: Int? = nil
+}
+
 final class ReaderPreferences {
     static let shared = ReaderPreferences()
 
@@ -110,6 +129,10 @@ final class ReaderPreferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
+
+    static let workPreferencesKey = "reader.workPreferences.v1"
+    static let lightModeKey = "reader.lightMode"
+    static let imageCacheLimitKey = "reader.imageCacheLimitMB"
 
     static let mangaModesKey = "reader.mangaModes.v1"
     static let webtoonPositionsKey = "reader.webtoonPositions.v1"
@@ -134,6 +157,37 @@ final class ReaderPreferences {
     private func mangaModes() -> [String: Int] {
         guard let data = defaults.data(forKey: Self.mangaModesKey) else { return [:] }
         return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
+    }
+
+    func workPreferences(sourceID: String, mangaID: String) -> ReaderWorkPreferences? {
+        return workPreferences()[entryKey([sourceID, mangaID])]
+    }
+
+    func setWorkPreferences(_ settings: ReaderWorkPreferences?, sourceID: String, mangaID: String) {
+        var values = workPreferences()
+        values[entryKey([sourceID, mangaID])] = settings
+        if let data = try? JSONEncoder().encode(values) {
+            defaults.set(data, forKey: Self.workPreferencesKey)
+        }
+    }
+
+    private func workPreferences() -> [String: ReaderWorkPreferences] {
+        guard let data = defaults.data(forKey: Self.workPreferencesKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: ReaderWorkPreferences].self, from: data)) ?? [:]
+    }
+
+    var lightMode: Bool {
+        get { return defaults.bool(forKey: Self.lightModeKey) }
+        set { defaults.set(newValue, forKey: Self.lightModeKey) }
+    }
+
+    var imageCacheLimit: ReaderImageCacheLimit {
+        get {
+            guard defaults.object(forKey: Self.imageCacheLimitKey) != nil else { return .standard }
+            return ReaderImageCacheLimit(rawValue: defaults.integer(forKey: Self.imageCacheLimitKey))
+                ?? .standard
+        }
+        set { defaults.set(newValue.rawValue, forKey: Self.imageCacheLimitKey) }
     }
 
     private struct WebtoonPosition: Codable {

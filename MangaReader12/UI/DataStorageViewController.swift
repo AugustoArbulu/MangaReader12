@@ -114,8 +114,8 @@ final class DataStorageViewController: UITableViewController {
             cell.selectionStyle = .none
 
         case (2, 0):
-            cell.textLabel?.text = "Limpar cache do leitor"
-            cell.detailTextLabel?.text = "Remove imagens temporárias; downloads offline não são afetados."
+            cell.textLabel?.text = "Limpar imagens temporárias do leitor"
+            cell.detailTextLabel?.text = "Libera espaço e preserva downloads, progresso e biblioteca."
 
         case (2, 1):
             cell.textLabel?.text = "Limpar cache de capas"

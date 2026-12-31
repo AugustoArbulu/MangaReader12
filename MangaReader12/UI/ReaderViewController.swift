@@ -32,6 +32,7 @@ final class ReaderImageLoader {
     private struct PendingPage {
         let key: String
         let page: Page
+        let cacheGeneration: UInt64
     }
 
     private typealias ImageCompletion = (Result<UIImage, Error>) -> Void
@@ -39,21 +40,24 @@ final class ReaderImageLoader {
     private let memoryCache = NSCache<NSString, UIImage>()
     private let fileManager: FileManager
     private let diskCacheDirectory: URL?
-    private let workQueue = DispatchQueue(
+    private static let workQueue = DispatchQueue(
         label: "com.mangareader12.reader-image-cache", qos: .userInitiated
     )
-    private let maxConcurrentTransfers = 3
+    private static var diskCacheGeneration: UInt64 = 0
+    private var memoryCacheGeneration: UInt64?
+    private let maxConcurrentTransfers: Int
     private var activeTransfers = 0
     private var pending: [PendingPage] = []
     private var waiting: [String: [ImageCompletion]] = [:]
-    private var diskWritesSinceTrim = 0
     private var memoryWarningObserver: NSObjectProtocol?
 
     init(
         manifest: SourceManifest,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        lightMode: Bool = ReaderPreferences.shared.lightMode
     ) {
         self.fileManager = fileManager
+        self.maxConcurrentTransfers = lightMode ? 1 : 3
         self.client = HTTPClient(
             policy: HTTPPolicy(
                 allowedDomains: manifest.domains,
@@ -65,35 +69,24 @@ final class ReaderImageLoader {
 
         // Count-only caching allows 18 tall webtoon strips to exhaust RAM.
         // NSCache uses the estimated decoded pixel footprint (not JPEG bytes).
-        memoryCache.countLimit = 8
-        memoryCache.totalCostLimit = 48 * 1024 * 1024
+        memoryCache.countLimit = lightMode ? 3 : 8
+        memoryCache.totalCostLimit = (lightMode ? 24 : 48) * 1024 * 1024
+        diskCacheDirectory = Self.diskCacheDirectory(fileManager: fileManager)
 
-        if let base = fileManager.urls(
-            for: .cachesDirectory, in: .userDomainMask
-        ).first {
-            let directory = base
-                .appendingPathComponent("MangaReader12", isDirectory: true)
-                .appendingPathComponent("ReaderImageCache", isDirectory: true)
-            try? fileManager.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true,
-                attributes: nil
+        Self.workQueue.async { [weak self] in
+            guard let self = self, let directory = self.diskCacheDirectory else { return }
+            try? self.fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            _ = Self.trimDiskCache(
+                at: directory, fileManager: self.fileManager, maxFiles: 160,
+                maxBytes: ReaderPreferences.shared.imageCacheLimit.bytes
             )
-            diskCacheDirectory = directory
-        } else {
-            diskCacheDirectory = nil
-        }
-
-        // No directory enumeration or image decoding on the UIKit path.
-        workQueue.async { [weak self] in
-            self?.trimDiskCache(maxFiles: 160, maxBytes: 192 * 1024 * 1024)
         }
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            self?.workQueue.async { [weak self] in
+            Self.workQueue.async { [weak self] in
                 self?.memoryCache.removeAllObjects()
             }
         }
@@ -109,7 +102,7 @@ final class ReaderImageLoader {
         page: Page,
         completion: @escaping (Result<UIImage, Error>) -> Void
     ) {
-        workQueue.async { [weak self] in
+        Self.workQueue.async { [weak self] in
             self?.loadOnWorker(page: page, completion: completion)
         }
     }
@@ -136,6 +129,10 @@ final class ReaderImageLoader {
         // another source/Referer cannot reuse cached content for the same URL.
         // Raw auth headers and URLs are never stored as cache filenames.
         let key = cacheKey(for: page)
+        if memoryCacheGeneration != Self.diskCacheGeneration {
+            memoryCache.removeAllObjects()
+            memoryCacheGeneration = Self.diskCacheGeneration
+        }
         if let image = memoryCache.object(forKey: key as NSString) {
             deliver(.success(image), to: [completion])
             return
@@ -161,7 +158,8 @@ final class ReaderImageLoader {
             return
         }
 
-        if let diskURL = cacheFileURL(for: key),
+        if ReaderPreferences.shared.imageCacheLimit != .disabled,
+           let diskURL = cacheFileURL(for: key),
            let data = try? Data(contentsOf: diskURL) {
             if let image = ImageCompatibilityDecoder.page(data) {
                 remember(image, for: key)
@@ -173,11 +171,13 @@ final class ReaderImageLoader {
         }
 
         waiting[key] = [completion]
-        pending.append(PendingPage(key: key, page: page))
+        pending.append(PendingPage(
+            key: key, page: page, cacheGeneration: Self.diskCacheGeneration
+        ))
         startPendingTransfers()
     }
 
-    // No overlapping transfer for the same cache key and at most 3 total.
+    // Coalesce identical requests and cap concurrent transfers per reader.
     private func startPendingTransfers() {
         while activeTransfers < maxConcurrentTransfers && !pending.isEmpty {
             let request = pending.removeFirst()
@@ -189,7 +189,7 @@ final class ReaderImageLoader {
                     headers: request.page.headers
                 )
             ) { [weak self] result in
-                self?.workQueue.async { [weak self] in
+                Self.workQueue.async { [weak self] in
                     self?.finish(request, result: result)
                 }
             }
@@ -207,21 +207,9 @@ final class ReaderImageLoader {
             if !(200..<300).contains(response.statusCode) {
                 output = .failure(ReaderError.httpStatus(response.statusCode))
             } else if let image = ImageCompatibilityDecoder.page(response.data) {
-                remember(image, for: request.key)
-                if let diskURL = cacheFileURL(for: request.key) {
-                    do {
-                        try response.data.write(to: diskURL, options: .atomic)
-                        diskWritesSinceTrim += 1
-                        if diskWritesSinceTrim >= 8 {
-                            diskWritesSinceTrim = 0
-                            trimDiskCache(
-                                maxFiles: 160,
-                                maxBytes: 192 * 1024 * 1024
-                            )
-                        }
-                    } catch {
-                        // Cache failures must not break live online reading.
-                    }
+                if request.cacheGeneration == Self.diskCacheGeneration {
+                    remember(image, for: request.key)
+                    cacheOnDisk(response.data, key: request.key)
                 }
                 output = .success(image)
             } else {
@@ -279,17 +267,52 @@ final class ReaderImageLoader {
         return directory.appendingPathComponent(key + ".bin")
     }
 
-    // Bounded by disk bytes AND count. Run at startup and periodically after
-    // successful writes, always on workQueue and never on the main thread.
-    private func trimDiskCache(maxFiles: Int, maxBytes: Int) {
-        guard let directory = diskCacheDirectory,
-              let files = try? fileManager.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: [
-                    .contentModificationDateKey, .fileSizeKey, .isRegularFileKey
-                ],
-                options: [.skipsHiddenFiles]
-              ) else { return }
+    private static func diskCacheDirectory(fileManager: FileManager) -> URL? {
+        return fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("MangaReader12", isDirectory: true)
+            .appendingPathComponent("ReaderImageCache", isDirectory: true)
+    }
+
+    static func applyDiskCacheLimit() {
+        workQueue.async {
+            let fileManager = FileManager.default
+            guard let directory = diskCacheDirectory(fileManager: fileManager),
+                  fileManager.fileExists(atPath: directory.path) else { return }
+            _ = trimDiskCache(
+                at: directory, fileManager: fileManager, maxFiles: 160,
+                maxBytes: ReaderPreferences.shared.imageCacheLimit.bytes
+            )
+        }
+    }
+
+    static func clearDiskCache(at directory: URL, fileManager: FileManager) throws {
+        try workQueue.sync {
+            diskCacheGeneration &+= 1
+            if fileManager.fileExists(atPath: directory.path) {
+                try fileManager.removeItem(at: directory)
+            }
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+    }
+
+    private func cacheOnDisk(_ data: Data, key: String) {
+        let budget = ReaderPreferences.shared.imageCacheLimit.bytes
+        guard data.count <= budget, budget > 0,
+              let directory = diskCacheDirectory,
+              let url = cacheFileURL(for: key),
+              Self.trimDiskCache(at: directory, fileManager: fileManager,
+                                 maxFiles: 159, maxBytes: budget - data.count) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static func trimDiskCache(
+        at directory: URL, fileManager: FileManager, maxFiles: Int, maxBytes: Int
+    ) -> Bool {
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return false }
 
         let entries: [(url: URL, size: Int, date: Date)] = files.compactMap { url in
             guard let values = try? url.resourceValues(
@@ -310,6 +333,7 @@ final class ReaderImageLoader {
                 // Failure to trim disk cache must not block the reader.
             }
         }
+        return totalFiles <= maxFiles && totalBytes <= maxBytes
     }
 }
 
@@ -614,7 +638,7 @@ final class ReaderViewController: UIViewController,
     private let scaleComparisonCloseButton = UIButton(type: .system)
 
     private var displayMode: ReaderDisplayMode = ReaderPreferences.shared.displayMode
-    private var pageDirection: ReaderPageDirection = ReaderPreferences.shared.pageDirection
+    private var pageDirection: ReaderPageDirection
     private var aspectRatios: [Int: CGFloat] = [:]
     private var lastPersistedIndex = -1
     private var lastPersistedFraction: CGFloat?
@@ -624,8 +648,10 @@ final class ReaderViewController: UIViewController,
     private var initialPageIndex = 0
     private var didRestoreInitialPage = false
     private var controlsHidden = false
-    private var scaleMode: ReaderScaleMode = ReaderPreferences.shared.scaleMode
-    private var webtoonWidth: ReaderWebtoonWidth = ReaderPreferences.shared.webtoonWidth
+    private var scaleMode: ReaderScaleMode
+    private var webtoonWidth: ReaderWebtoonWidth
+    private var workSettings: ReaderWorkPreferences?
+    private let lightMode: Bool
     private var lastAppliedWebtoonFraction: CGFloat = -1
     private var isChangingChapter = false
     private var prefetchingChapterID: String?
@@ -644,7 +670,17 @@ final class ReaderViewController: UIViewController,
     ) {
         self.sourceID = sourceID
         self.manga = manga
-        self.displayMode = ReaderPreferences.shared.displayMode(sourceID: sourceID, mangaID: manga.id)
+        let settings = ReaderPreferences.shared
+        let workSettings = settings.workPreferences(sourceID: sourceID, mangaID: manga.id)
+        self.workSettings = workSettings
+        self.displayMode = settings.displayMode(sourceID: sourceID, mangaID: manga.id)
+        self.pageDirection = workSettings?.pageDirection.flatMap(ReaderPageDirection.init(rawValue:))
+            ?? settings.pageDirection
+        self.scaleMode = workSettings?.scaleMode.flatMap(ReaderScaleMode.init(rawValue:))
+            ?? settings.scaleMode
+        self.webtoonWidth = workSettings?.webtoonWidth.flatMap(ReaderWebtoonWidth.init(rawValue:))
+            ?? settings.webtoonWidth
+        self.lightMode = settings.lightMode
         self.chapter = chapter
         self.pages = pages
         // Numeric chapter order wins when all chapters have valid numbers;
@@ -659,7 +695,7 @@ final class ReaderViewController: UIViewController,
             self.chaptersInReadingOrder = Array(chapters.reversed())
         }
         self.pageResolver = resolvePages
-        self.imageLoader = ReaderImageLoader(manifest: manifest)
+        self.imageLoader = ReaderImageLoader(manifest: manifest, lightMode: settings.lightMode)
         self.progressRepository = try? ReadingProgressRepository.defaultRepository()
         self.originalBrightness = UIScreen.main.brightness
         self.originalIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
@@ -688,7 +724,8 @@ final class ReaderViewController: UIViewController,
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = background
         collectionView.dataSource = self
-        collectionView.prefetchDataSource = self
+        collectionView.isPrefetchingEnabled = !lightMode
+        collectionView.prefetchDataSource = lightMode ? nil : self
         collectionView.delegate = self
         collectionView.isPagingEnabled = displayMode == .pages
         collectionView.showsHorizontalScrollIndicator = false
@@ -1004,7 +1041,10 @@ final class ReaderViewController: UIViewController,
     }
 
     @objc private func optionsTapped() {
-        let sheet = UIAlertController(title: "Leitor", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(
+            title: "Leitor", message: "Largura, direção e escala são salvas por obra.",
+            preferredStyle: .actionSheet
+        )
         if let previous = adjacentChapter(forward: false) {
             sheet.addAction(UIAlertAction(
                 title: "Anterior: \(previous.name)",
@@ -1027,6 +1067,11 @@ final class ReaderViewController: UIViewController,
                 title: "Largura Webtoon: \(webtoonWidth.shortTitle)",
                 style: .default
             ) { [weak self] _ in self?.showWebtoonWidthPicker() })
+        }
+        if workSettings != nil {
+            sheet.addAction(UIAlertAction(title: "Usar padrões do leitor nesta obra", style: .default) {
+                [weak self] _ in self?.resetWorkSettings()
+            })
         }
         sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
         if let popover = sheet.popoverPresentationController {
@@ -1087,7 +1132,9 @@ final class ReaderViewController: UIViewController,
                 title: (mode == webtoonWidth ? "✓ " : "") + mode.title,
                 style: .default
             ) { [weak self] _ in
-                self?.changeWebtoonWidth(to: mode)
+                guard let self = self else { return }
+                self.saveWorkSetting(\.webtoonWidth, value: mode.rawValue)
+                self.changeWebtoonWidth(to: mode)
             })
         }
         sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
@@ -1101,7 +1148,6 @@ final class ReaderViewController: UIViewController,
         guard displayMode == .webtoon, mode != webtoonWidth else { return }
         let anchor = captureWebtoonPosition()
         webtoonWidth = mode
-        preferences.webtoonWidth = mode
         let fraction = effectiveWebtoonWidthFraction()
         lastAppliedWebtoonFraction = fraction
         for case let cell as ReaderPageCell in collectionView.visibleCells {
@@ -1130,11 +1176,16 @@ final class ReaderViewController: UIViewController,
 
     @objc private func comparisonScaleChanged(_ sender: UISegmentedControl) {
         guard displayMode == .pages,
-              let selected = ReaderScaleMode(rawValue: sender.selectedSegmentIndex),
-              selected != scaleMode else { return }
+              let selected = ReaderScaleMode(rawValue: sender.selectedSegmentIndex)
+        else { return }
+        saveWorkSetting(\.scaleMode, value: selected.rawValue)
+        applyScaleMode(selected)
+    }
 
+    private func applyScaleMode(_ selected: ReaderScaleMode) {
         scaleMode = selected
-        preferences.scaleMode = selected
+        scaleComparisonControl.selectedSegmentIndex = selected.rawValue
+        guard displayMode == .pages else { return }
 
         // The current page stays visible throughout comparison, without a
         // collection reload, progress mutation, or new source request.
@@ -1224,7 +1275,7 @@ final class ReaderViewController: UIViewController,
     }
 
     private func prefetchUpcomingChapterIfNeeded(for index: Int? = nil) {
-        guard preferences.preloadNextChapter,
+        guard !lightMode, preferences.preloadNextChapter,
               let resolve = pageResolver,
               !pages.isEmpty,
               (index ?? currentPageIndex()) >= max(0, pages.count - 2),
@@ -1480,12 +1531,39 @@ final class ReaderViewController: UIViewController,
     @objc private func directionTapped() {
         guard displayMode == .pages else { return }
 
-        let current = currentPageIndex()
-        pageDirection = pageDirection == .leftToRight
-            ? .rightToLeft
-            : .leftToRight
-        ReaderPreferences.shared.pageDirection = pageDirection
+        let direction: ReaderPageDirection = pageDirection == .leftToRight
+            ? .rightToLeft : .leftToRight
+        saveWorkSetting(\.pageDirection, value: direction.rawValue)
+        changePageDirection(to: direction)
+    }
 
+    private func saveWorkSetting(_ field: WritableKeyPath<ReaderWorkPreferences, Int?>, value: Int) {
+        var settings = workSettings ?? ReaderWorkPreferences()
+        settings[keyPath: field] = value
+        workSettings = settings
+        preferences.setWorkPreferences(settings, sourceID: sourceID, mangaID: manga.id)
+    }
+
+    private func resetWorkSettings() {
+        workSettings = nil
+        preferences.setWorkPreferences(nil, sourceID: sourceID, mangaID: manga.id)
+        applyScaleMode(preferences.scaleMode)
+        changePageDirection(to: preferences.pageDirection)
+        if displayMode == .webtoon {
+            changeWebtoonWidth(to: preferences.webtoonWidth)
+        } else {
+            webtoonWidth = preferences.webtoonWidth
+        }
+    }
+
+    private func changePageDirection(to direction: ReaderPageDirection) {
+        guard pageDirection != direction else { return }
+        guard displayMode == .pages else {
+            pageDirection = direction
+            return
+        }
+        let current = currentPageIndex()
+        pageDirection = direction
         applyPageDirection()
         collectionView.reloadData()
         layout.invalidateLayout()

@@ -39,7 +39,7 @@ final class StorageManager {
     }
 
     func clearReaderCache() throws {
-        try recreateDirectory(readerCacheDirectory())
+        try ReaderImageLoader.clearDiskCache(at: readerCacheDirectory(), fileManager: fileManager)
     }
 
     func clearCoverCache() throws {

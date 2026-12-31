@@ -19,7 +19,7 @@ final class ReaderSettingsViewController: UITableViewController {
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return 4
+        return 5
     }
 
     override func tableView(
@@ -42,7 +42,8 @@ final class ReaderSettingsViewController: UITableViewController {
         case 0: return "Navegação"
         case 1: return "Exibição"
         case 2: return "Interação"
-        default: return "Webtoon"
+        case 3: return "Webtoon"
+        default: return "Desempenho"
         }
     }
 
@@ -75,10 +76,16 @@ final class ReaderSettingsViewController: UITableViewController {
             configureSwitch(
                 cell,
                 title: "Pré-carregar próximo capítulo",
-                subtitle: "Tenta preparar as primeiras páginas ao chegar perto do fim.",
+                subtitle: preferences.lightMode
+                    ? "Pausado enquanto o Modo leve estiver ativo."
+                    : "Tenta preparar as primeiras páginas ao chegar perto do fim.",
                 isOn: preferences.preloadNextChapter,
                 action: #selector(preloadNextChapterChanged(_:))
             )
+            if let toggle = cell.accessoryView as? UISwitch {
+                toggle.isEnabled = !preferences.lightMode
+                toggle.isOn = preferences.preloadNextChapter && !preferences.lightMode
+            }
 
         case (1, 0):
             cell.textLabel?.text = "Cor de fundo"
@@ -140,7 +147,7 @@ final class ReaderSettingsViewController: UITableViewController {
             cell.detailTextLabel?.text = preferences.webtoonWidth.title
             cell.accessoryType = .disclosureIndicator
 
-        default:
+        case (3, 1):
             configureSwitch(
                 cell,
                 title: "Espaço entre páginas",
@@ -148,6 +155,20 @@ final class ReaderSettingsViewController: UITableViewController {
                 isOn: preferences.webtoonGapEnabled,
                 action: #selector(webtoonGapChanged(_:))
             )
+
+        case (4, 0):
+            configureSwitch(
+                cell,
+                title: "Modo leve",
+                subtitle: "Carrega só as páginas necessárias e usa menos memória.",
+                isOn: preferences.lightMode,
+                action: #selector(lightModeChanged(_:))
+            )
+
+        default:
+            cell.textLabel?.text = "Limite do cache de páginas"
+            cell.detailTextLabel?.text = preferences.imageCacheLimit.title
+            cell.accessoryType = .disclosureIndicator
         }
 
         return cell
@@ -170,6 +191,8 @@ final class ReaderSettingsViewController: UITableViewController {
             showScalePicker()
         case (3, 0):
             showWebtoonWidthPicker()
+        case (4, 1):
+            showImageCacheLimitPicker()
         default:
             break
         }
@@ -218,6 +241,31 @@ final class ReaderSettingsViewController: UITableViewController {
 
     @objc private func webtoonGapChanged(_ sender: UISwitch) {
         preferences.webtoonGapEnabled = sender.isOn
+    }
+
+    @objc private func lightModeChanged(_ sender: UISwitch) {
+        preferences.lightMode = sender.isOn
+        tableView.reloadRows(at: [IndexPath(row: 2, section: 0)], with: .none)
+    }
+
+    private func showImageCacheLimitPicker() {
+        let sheet = UIAlertController(
+            title: "Limite do cache de páginas",
+            message: "Aplica-se às imagens temporárias usadas na leitura online.",
+            preferredStyle: .actionSheet
+        )
+        for limit in ReaderImageCacheLimit.allCases {
+            sheet.addAction(UIAlertAction(
+                title: (preferences.imageCacheLimit == limit ? "✓ " : "") + limit.title,
+                style: .default
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                self.preferences.imageCacheLimit = limit
+                ReaderImageLoader.applyDiskCacheLimit()
+                self.tableView.reloadRows(at: [IndexPath(row: 1, section: 4)], with: .none)
+            })
+        }
+        presentActionSheet(sheet)
     }
 
     private func showModePicker() {
