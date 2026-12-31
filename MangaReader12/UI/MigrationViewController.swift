@@ -114,7 +114,7 @@ final class MigrationViewController: UITableViewController {
         let candidate = candidates[indexPath.row]
         cell.configure(
             title: candidate.summary.title,
-            subtitle: "\(candidate.source.manifest.name) • v\(candidate.source.manifest.version)",
+            subtitle: "\(candidate.source.manifest.displayName) • v\(candidate.source.manifest.version)",
             coverURL: candidate.summary.cover,
             allowedDomains: candidate.source.manifest.domains
         )
@@ -132,7 +132,7 @@ final class MigrationViewController: UITableViewController {
 
     private func confirmMigration(_ candidate: MigrationCandidate) {
         let alert = UIAlertController(
-            title: "Migrar para \(candidate.source.manifest.name)?",
+            title: "Migrar para \(candidate.source.manifest.displayName)?",
             message: "Biblioteca, categorias, progresso e histórico compatíveis serão transferidos. Downloads offline não são transferidos.",
             preferredStyle: .alert
         )

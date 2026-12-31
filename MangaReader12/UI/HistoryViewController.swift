@@ -207,7 +207,7 @@ final class HistoryViewController: UITableViewController {
             guard sourceRecord.enabled else {
                 showMessage(
                     title: "Source desativada",
-                    message: "Ative \(sourceRecord.manifest.name) em Explorar."
+                    message: "Ative \(sourceRecord.manifest.displayName) em Explorar."
                 )
                 return
             }

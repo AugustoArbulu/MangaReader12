@@ -141,7 +141,7 @@ final class UpdatesViewController: UITableViewController {
         if let lifecycle = try? SourceLifecycleManager.defaultManager(),
            let sources = try? lifecycle.installedSources() {
             sourceNames = Dictionary(uniqueKeysWithValues: sources.map {
-                ($0.manifest.id, $0.manifest.name)
+                ($0.manifest.id, $0.manifest.displayName)
             })
         } else {
             sourceNames = [:]
@@ -243,7 +243,7 @@ final class UpdatesViewController: UITableViewController {
             guard sourceRecord.enabled else {
                 showMessage(
                     title: "Source desativada",
-                    message: "Ative \(sourceRecord.manifest.name) em Explorar."
+                    message: "Ative \(sourceRecord.manifest.displayName) em Explorar."
                 )
                 return
             }

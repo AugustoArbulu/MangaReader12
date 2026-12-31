@@ -303,7 +303,7 @@ final class ExploreViewController: UITableViewController {
 
         let source = sources[indexPath.row]
         cell.configure(
-            title: source.manifest.name,
+            title: source.manifest.displayName,
             subtitle: "v\(source.manifest.version) • \(source.manifest.lang) • \(source.enabled ? "ativada" : "desativada")",
             iconURL: source.manifest.icon,
             sourceID: source.manifest.id
@@ -338,7 +338,7 @@ final class ExploreViewController: UITableViewController {
         guard let manager = manager else { return }
 
         let sheet = UIAlertController(
-            title: record.manifest.name,
+            title: record.manifest.displayName,
             message: "Versão \(record.manifest.version)",
             preferredStyle: .actionSheet
         )
@@ -614,7 +614,7 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
         let failed = searchSources.filter { sourceFailures[$0.manifest.id] != nil }
         guard !failed.isEmpty else { return }
         let details = failed.prefix(12).map {
-            $0.manifest.name + " — " + (sourceFailures[$0.manifest.id] ?? "")
+            $0.manifest.displayName + " — " + (sourceFailures[$0.manifest.id] ?? "")
         }
         let alert = UIAlertController(
             title: "Falhas na busca", message: details.joined(separator: "\n"), preferredStyle: .alert
@@ -625,7 +625,7 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
             })
             if failed.count > 1 && failed.count <= 8 {
                 for source in failed {
-                    alert.addAction(UIAlertAction(title: "Tentar " + source.manifest.name,
+                    alert.addAction(UIAlertAction(title: "Tentar " + source.manifest.displayName,
                                                   style: .default) { [weak self] _ in
                         self?.loadBatch([source])
                     })
@@ -866,7 +866,7 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
         let match = matches[indexPath.row]
         let titleKey = normalizedTitleKey(match.manga.title)
         let similarSources = titleSourceIndex[titleKey]?.count ?? 0
-        let subtitle = match.source.manifest.name + " • " +
+        let subtitle = match.source.manifest.displayName + " • " +
             match.source.manifest.lang +
             (similarSources > 1
                 ? " • título semelhante em \(similarSources) fontes"
@@ -887,7 +887,7 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
     ) {
         tableView.deselectRow(at: indexPath, animated: true)
         let match = matches[indexPath.row]
-        navigationItem.prompt = "Abrindo \(match.source.manifest.name)…"
+        navigationItem.prompt = "Abrindo \(match.source.manifest.displayName)…"
         do {
             let loader = try InstalledSourceRuntimeLoader.defaultLoader()
             loader.load(sourceID: match.source.manifest.id) { [weak self] loaded in
@@ -944,7 +944,7 @@ final class SourceInformationViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = record.manifest.name
+        title = record.manifest.displayName
         tableView.tableFooterView = UIView()
         applyTheme()
     }
@@ -1097,7 +1097,7 @@ final class SourceInformationViewController: UITableViewController {
         let count = storage.entryCount()
         let alert = UIAlertController(
             title: "Limpar dados desta fonte?",
-            message: "Serão apagadas \(count) entradas do armazenamento JS de \(record.manifest.name). Isso pode redefinir opções e sessões da fonte. Biblioteca, downloads, histórico e preferências do leitor não serão alterados.",
+            message: "Serão apagadas \(count) entradas do armazenamento JS de \(record.manifest.displayName). Isso pode redefinir opções e sessões da fonte. Biblioteca, downloads, histórico e preferências do leitor não serão alterados.",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
@@ -1436,7 +1436,7 @@ final class GlobalSearchSourcePickerViewController: UITableViewController {
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "GlobalSourceFilter")
         ThemeManager.shared.style(cell: cell)
         let source = sources[indexPath.row]
-        cell.textLabel?.text = source.manifest.name
+        cell.textLabel?.text = source.manifest.displayName
         cell.detailTextLabel?.text = "\(source.manifest.lang) • v\(source.manifest.version)"
         cell.accessoryType = selectedIDs.contains(source.manifest.id) ? .checkmark : .none
         return cell
@@ -1607,12 +1607,12 @@ final class RepositoryCatalogViewController: UITableViewController {
             return
         }
         let candidate = candidates[index]
-        navigationItem.prompt = "Atualizando \(index + 1)/\(candidates.count) • \(candidate.name)"
+        navigationItem.prompt = "Atualizando \(index + 1)/\(candidates.count) • \(candidate.displayName)"
         manager.installOrUpdate(manifest: candidate, repositoryURL: repositoryURL) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 var nextFailures = failures
-                if case .failure = result { nextFailures.append(candidate.name) }
+                if case .failure = result { nextFailures.append(candidate.displayName) }
                 self.updateNext(in: candidates, at: index + 1, failures: nextFailures)
             }
         }
@@ -1641,7 +1641,7 @@ final class RepositoryCatalogViewController: UITableViewController {
         let plan = refreshResult.plans.first { $0.sourceID == manifest.id }
 
         cell.configure(
-            title: manifest.name,
+            title: manifest.displayName,
             subtitle: "v\(manifest.version) • \(manifest.lang) • \(actionText(plan?.action))",
             iconURL: manifest.icon,
             sourceID: manifest.id
@@ -1689,7 +1689,7 @@ final class RepositoryCatalogViewController: UITableViewController {
     private func install(manifest: SourceManifest) {
         guard !loading else { return }
         loading = true
-        navigationItem.prompt = "Instalando \(manifest.name)…"
+        navigationItem.prompt = "Instalando \(manifest.displayName)…"
 
         manager.installOrUpdate(
             manifest: manifest,
@@ -1704,7 +1704,7 @@ final class RepositoryCatalogViewController: UITableViewController {
                 case .success(let record):
                     self.showMessage(
                         title: "Source instalada",
-                        message: "\(record.manifest.name) v\(record.manifest.version) está pronta para uso."
+                        message: "\(record.manifest.displayName) v\(record.manifest.version) está pronta para uso."
                     )
                     self.refreshCatalog()
 

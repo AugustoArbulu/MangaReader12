@@ -89,7 +89,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        title = sourceRecord.manifest.name
+        title = sourceRecord.manifest.displayName
         tableView.tableFooterView = UIView()
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 100
@@ -2148,7 +2148,7 @@ final class MangaDetailsViewController: UITableViewController {
                 fallback: summary,
                 allowedDomains: sourceRecord.manifest.domains,
                 sourceID: sourceRecord.manifest.id,
-                sourceName: sourceRecord.manifest.name
+                sourceName: sourceRecord.manifest.displayName
             )
             return cell
         }

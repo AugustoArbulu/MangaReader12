@@ -17,6 +17,13 @@ struct SourceManifest: Codable, Equatable {
     let nsfw: Bool
     let sha256: String?
 
+    var displayName: String {
+        let suffix = " (experimental)"
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasSuffix(suffix) else { return trimmed }
+        return String(trimmed.dropLast(suffix.count))
+    }
+
     func validate() throws {
         guard id.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$", options: .regularExpression) != nil else {
             throw ManifestValidationError.invalidID

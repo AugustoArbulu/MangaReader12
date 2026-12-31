@@ -173,7 +173,7 @@ final class LibraryViewController: UITableViewController, UISearchResultsUpdatin
                 let lifecycle = try? SourceLifecycleManager.defaultManager()
                 let sources = (try? lifecycle?.installedSources()) ?? []
                 let names = Dictionary(uniqueKeysWithValues: sources.map {
-                    ($0.manifest.id, $0.manifest.name)
+                    ($0.manifest.id, $0.manifest.displayName)
                 })
                 let progress = try? ReadingProgressRepository.defaultRepository()
                 let latest = try? progress?.mostRecentReadableHistory()
@@ -535,7 +535,7 @@ final class LibraryViewController: UITableViewController, UISearchResultsUpdatin
             guard sourceRecord.enabled else {
                 showMessage(
                     title: "Source desativada",
-                    message: "Ative \(sourceRecord.manifest.name) em Explorar."
+                    message: "Ative \(sourceRecord.manifest.displayName) em Explorar."
                 )
                 return
             }
