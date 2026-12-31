@@ -41,12 +41,18 @@ jobs:
             > "$RUNNER_TEMP/wr78-reader-build.log" 2>&1 \
             || { tail -n 150 "$RUNNER_TEMP/wr78-reader-build.log"; exit 1; }
           grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr78-reader-build.log"
-      - name: Verify app identity and iOS 12 deployment target
+      - name: Audit, sign and encrypt the QA package
         shell: bash
         run: |
           set -euo pipefail
-          app="$RUNNER_TEMP/wr78-reader-build/Build/Products/Release-iphoneos/MangaReader12.app"
-          python3 - "$app/Info.plist" <<'PYBUILD'
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/wr78-qa.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/Payload"
+          built="$RUNNER_TEMP/wr78-reader-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          app="$stage/Payload/MangaReader12.app"
+          /usr/bin/ditto "$built" "$app"
+          python3 - "$app/Info.plist" <<'PY'
           import plistlib
           import sys
           with open(sys.argv[1], "rb") as plist:
@@ -54,6 +60,64 @@ jobs:
           assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
           assert info["CFBundleVersion"] == "78"
           assert info["MinimumOSVersion"] == "12.0"
-          PYBUILD
+          assert info["CFBundleExecutable"] == "MangaReader12"
+          assert info["CFBundleDisplayName"] == "WebReader"
+          PY
           test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
           xcrun vtool -show-build "$app/MangaReader12" | grep -E '(minos|version) 12\.0'
+          /usr/bin/codesign --force --sign - --timestamp=none \
+            --entitlements ci/chimera_webreader_qa.entitlements "$app"
+          /usr/bin/codesign --verify --strict --verbose=2 "$app"
+          /usr/bin/codesign -d --entitlements :- "$app" > "$stage/actual-entitlements.plist"
+          python3 - "$stage/actual-entitlements.plist" ci/chimera_webreader_qa.entitlements <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as actual, open(sys.argv[2], "rb") as expected:
+              assert plistlib.load(actual) == plistlib.load(expected)
+          PY
+          cat > "$stage/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIURTivYQ6J7UHJf7WaY5pBE1C1+UEwDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweV2ViUmVhZGVyIEJ1aWxkIDc4IFFBIHRyYW5zZmVyMB4X
+          DTI2MTIzMTIyMTQwMVoXDTI3MDEwMjIyMTQwMVowKTEnMCUGA1UEAwweV2ViUmVh
+          ZGVyIEJ1aWxkIDc4IFFBIHRyYW5zZmVyMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAniqXZfL5+nmabvSWOQIPd4O57HcOJ6w8UWpgaKjzeQwSC0ADbuOF
+          RuqVQh8FdpYSsvyZldCvrZy2L5P2m8VrDsqUBaff2vzlAR1Coc5f1hKACj+n5LYE
+          rem1bEoSc2jdnl7+S4Wlib+GYrLKhgCV/FxCGvHYxDs7I/dkzn8oSs8Q3updiNbT
+          jOUE5Mp+5QOLZwiP05dMsAPmDAi6LD7CuVy0QTeEh01VVELRa+xVk8Skd5R/aWLL
+          PL5sFa2chNAOZx7L4yV+0/P4GD9sWBhr4tptpbQrrSIWQvlx7HEIgIwN2HFaC9uT
+          xpI2nV7vhGaWOvER07PN0ODIlwH6KemLPn4SnghjrXoyosenLVdMZ8JUkNRsnqAO
+          4l1LSzazLgbQURjAmKlii1ORRPlS+xnJXDNvPROALpmUr9MPHbABoenCtpECARhJ
+          LUJLheqwT2U2KrlwJCGsuUTUg8mF+ItZxKk6f4fK//bQj04UOh0UQyysXbrAPfuW
+          8XxyOd8HeoehAgMBAAGjUzBRMB0GA1UdDgQWBBQQYJdamcy102rIYTUXOV3fHOxy
+          7zAfBgNVHSMEGDAWgBQQYJdamcy102rIYTUXOV3fHOxy7zAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQByAoxiCk8BNx8ckd7jcHgd/uz2HvQdHUGP
+          iMpTr30+v9/apa+LbnPWOK3rH7ihnHUsscW2xdVRPlfmr8T9J3eumyufYOTRQg29
+          G5lnTGlX7j0v1ph8OSCmqtCvtfE8BSFGJclXVrcjZ8mX7rldyByRaYoALc/58X2Z
+          847vWaynR1LMMupLSKNsPOCrF60k+sakgx2y7g+co2bnBa727XcTLUBunJNWU86q
+          2nMXIPUVSsuWBRe8R7PRm/Vkn6Z/F/li88Ono0yNNN/cV64kdpfXtUMdDYEtC9ui
+          xcDMBcNW6Ucfup/6ZOfH9JIysl2RVsH4+sDYAJ53Dnr7vrseCW+lfBNazx0HOUJP
+          objxKwz77FnN7wXS8uf895A8S1aE4E47CRemDOhdtHTJe29rNwhh/AH2oPcMMOtr
+          g6xy3vbdXA8N8hgpQ0gyR5fgqDQi/zU6axPWS099cKSkqD9xj2shYriAN4opX+wX
+          TkUArqlxSpiFL4dDeClO5bBT2Wtm/rY=
+          -----END CERTIFICATE-----
+          PEM
+          (
+            cd "$stage"
+            /usr/bin/zip -qry WebReader-Build78-Reader-Preferences-iOS12-adhoc.ipa Payload
+            /usr/bin/unzip -tq WebReader-Build78-Reader-Preferences-iOS12-adhoc.ipa
+          )
+          shasum -a 256 "$stage/WebReader-Build78-Reader-Preferences-iOS12-adhoc.ipa"
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm \
+            -in "$stage/WebReader-Build78-Reader-Preferences-iOS12-adhoc.ipa" \
+            -outform DER -out "$RUNNER_TEMP/WebReader-Build78-Reader-Preferences.ipa.cms" \
+            -recip "$stage/recipient.pem" \
+            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - name: Upload only the encrypted package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebReader-Build78-Reader-Preferences-encrypted
+          path: ${{ runner.temp }}/WebReader-Build78-Reader-Preferences.ipa.cms
+          retention-days: 1
+          if-no-files-found: error

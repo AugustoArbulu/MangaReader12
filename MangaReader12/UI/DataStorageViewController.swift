@@ -2,6 +2,7 @@ import UIKit
 
 final class DataStorageViewController: UITableViewController {
     private var storageManager: StorageManager?
+    private var isClearingReaderCache = false
     private var snapshot = StorageSnapshot(
         databaseBytes: 0,
         downloadsBytes: 0,
@@ -153,12 +154,7 @@ final class DataStorageViewController: UITableViewController {
             )
 
         case (2, 0):
-            performMaintenance(
-                title: "Cache do leitor limpo"
-            ) { manager in
-                try manager.clearReaderCache()
-                return nil
-            }
+            clearReaderImageCache()
 
         case (2, 1):
             performMaintenance(
@@ -182,6 +178,26 @@ final class DataStorageViewController: UITableViewController {
 
         default:
             break
+        }
+    }
+
+    private func clearReaderImageCache() {
+        guard let manager = storageManager, !isClearingReaderCache else { return }
+        isClearingReaderCache = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = Result { try manager.clearReaderCache() }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isClearingReaderCache = false
+                self.refreshSnapshot()
+                guard self.viewIfLoaded?.window != nil else { return }
+                switch result {
+                case .success:
+                    self.showMessage(title: "Imagens temporárias removidas", message: nil)
+                case .failure(let error):
+                    self.showError(error)
+                }
+            }
         }
     }
 
