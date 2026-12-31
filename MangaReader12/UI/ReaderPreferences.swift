@@ -111,6 +111,71 @@ final class ReaderPreferences {
         self.defaults = defaults
     }
 
+    static let mangaModesKey = "reader.mangaModes.v1"
+    static let webtoonPositionsKey = "reader.webtoonPositions.v1"
+
+    private func entryKey(_ identifiers: [String]) -> String {
+        return identifiers.map { "\($0.utf8.count):\($0)" }.joined()
+    }
+
+    func displayMode(sourceID: String, mangaID: String) -> ReaderDisplayMode {
+        let key = entryKey([sourceID, mangaID])
+        return mangaModes()[key].flatMap { ReaderDisplayMode(rawValue: $0) } ?? displayMode
+    }
+
+    func setDisplayMode(_ mode: ReaderDisplayMode, sourceID: String, mangaID: String) {
+        var modes = mangaModes()
+        modes[entryKey([sourceID, mangaID])] = mode.rawValue
+        if let data = try? JSONEncoder().encode(modes) {
+            defaults.set(data, forKey: Self.mangaModesKey)
+        }
+    }
+
+    private func mangaModes() -> [String: Int] {
+        guard let data = defaults.data(forKey: Self.mangaModesKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
+    }
+
+    private struct WebtoonPosition: Codable {
+        let page: Int
+        let fraction: Double
+        let updatedAt: TimeInterval
+    }
+
+    private func webtoonPositions() -> [String: WebtoonPosition] {
+        guard let data = defaults.data(forKey: Self.webtoonPositionsKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: WebtoonPosition].self, from: data)) ?? [:]
+    }
+
+    func webtoonFraction(sourceID: String, mangaID: String, chapterID: String, page: Int) -> Double {
+        let position = webtoonPositions()[entryKey([sourceID, mangaID, chapterID])]
+        guard let position = position, position.page == page,
+              (0...1).contains(position.fraction) else { return 0 }
+        return position.fraction
+    }
+
+    func setWebtoonFraction(_ fraction: Double?, sourceID: String, mangaID: String,
+                            chapterID: String, page: Int) {
+        var positions = webtoonPositions()
+        let key = entryKey([sourceID, mangaID, chapterID])
+        if let fraction = fraction, (0...1).contains(fraction) {
+            positions[key] = WebtoonPosition(page: page, fraction: fraction,
+                                             updatedAt: Date().timeIntervalSince1970)
+        } else {
+            positions.removeValue(forKey: key)
+        }
+        if positions.count > 256 {
+            for key in positions.keys.sorted(by: {
+                (positions[$0]?.updatedAt ?? 0) < (positions[$1]?.updatedAt ?? 0)
+            }).prefix(positions.count - 256) {
+                positions.removeValue(forKey: key)
+            }
+        }
+        if let data = try? JSONEncoder().encode(positions) {
+            defaults.set(data, forKey: Self.webtoonPositionsKey)
+        }
+    }
+
     var displayMode: ReaderDisplayMode {
         get {
             return ReaderDisplayMode(

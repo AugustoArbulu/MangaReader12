@@ -53,6 +53,111 @@ enum SafeCBZArchive {
     private static let maxTotalBytes = 400 * 1024 * 1024
     private static let maxImagePixels = 42_000_000
 
+    // Pages already live on disk. Write stored ZIP entries one at a time,
+    // keeping only the current page and small central directory in memory.
+    static func write(
+        pageURLs: [URL], to destination: URL,
+        convertToPNG: (Data) -> Data?
+    ) throws {
+        guard !pageURLs.isEmpty else { throw SafeCBZError.noImages }
+        guard pageURLs.count <= maxImages else { throw SafeCBZError.tooLarge }
+        let manager = FileManager.default
+        guard !manager.fileExists(atPath: destination.path),
+              let stream = OutputStream(url: destination, append: false) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        stream.open()
+        var completed = false
+        defer {
+            stream.close()
+            if !completed { try? manager.removeItem(at: destination) }
+        }
+
+        func writeBytes(_ data: Data) throws {
+            try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+                guard let bytes = buffer.bindMemory(to: UInt8.self).baseAddress else { return }
+                var written = 0
+                while written < buffer.count {
+                    let count = stream.write(bytes.advanced(by: written), maxLength: buffer.count - written)
+                    guard count > 0 else { throw stream.streamError ?? CocoaError(.fileWriteUnknown) }
+                    written += count
+                }
+            }
+        }
+
+        var central = Data()
+        var localOffset: UInt32 = 0
+        var totalBytes = 0
+        for (index, pageURL) in pageURLs.enumerated() {
+            try autoreleasepool {
+                let values = try pageURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                guard pageURL.isFileURL, values.isRegularFile == true, values.isSymbolicLink != true,
+                      let size = values.fileSize, (1...maxImageBytes).contains(size) else {
+                    throw SafeCBZError.unsafeEntry
+                }
+                var image = try Data(contentsOf: pageURL)
+                guard image.count == size else { throw SafeCBZError.corruptedEntry }
+                let ext: String
+                if isImage([UInt8](image), ext: "jpg") {
+                    ext = "jpg"
+                } else if isImage([UInt8](image), ext: "png") {
+                    ext = "png"
+                } else {
+                    guard let converted = convertToPNG(image), converted.count <= maxImageBytes,
+                          isImage([UInt8](converted), ext: "png") else {
+                        throw SafeCBZError.unsupported
+                    }
+                    image = converted
+                    ext = "png"
+                }
+                guard totalBytes <= maxTotalBytes - image.count else { throw SafeCBZError.tooLarge }
+                totalBytes += image.count
+                let name = Data(String(format: "page-%05d.%@", index + 1, ext).utf8)
+                var fields = Data()
+                fields.zip16(20) // minimum ZIP version
+                fields.zip16(0) // flags
+                fields.zip16(0) // stored, no compression
+                fields.zip16(0) // DOS time
+                fields.zip16(0x21) // DOS date, 1980-01-01
+                fields.zip32(crc32([UInt8](image)))
+                fields.zip32(UInt32(image.count))
+                fields.zip32(UInt32(image.count))
+                fields.zip16(UInt16(name.count))
+                fields.zip16(0) // extra field length
+
+                var header = Data()
+                header.zip32(0x04034B50)
+                header.append(fields)
+                header.append(name)
+                try writeBytes(header)
+                try writeBytes(image)
+
+                central.zip32(0x02014B50)
+                central.zip16(20)
+                central.append(fields)
+                central.zip16(0) // comment length
+                central.zip16(0) // starting disk
+                central.zip16(0) // internal attributes
+                central.zip32(0) // external attributes
+                central.zip32(localOffset)
+                central.append(name)
+                localOffset += UInt32(header.count + image.count)
+            }
+        }
+        try writeBytes(central)
+        var end = Data()
+        end.zip32(0x06054B50)
+        end.zip16(0)
+        end.zip16(0)
+        end.zip16(UInt16(pageURLs.count))
+        end.zip16(UInt16(pageURLs.count))
+        end.zip32(UInt32(central.count))
+        end.zip32(localOffset)
+        end.zip16(0)
+        try writeBytes(end)
+        completed = true
+    }
+
     private static func u16(_ bytes: [UInt8], _ offset: Int) -> UInt16? {
         guard offset >= 0, offset <= bytes.count - 2 else { return nil }
         return UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
@@ -341,5 +446,17 @@ enum SafeCBZArchive {
         let h = height.intValue
         return w > 0 && h > 0 && w <= 16_000 && h <= 16_000 &&
             w <= maxImagePixels / h
+    }
+}
+
+private extension Data {
+    mutating func zip16(_ value: UInt16) {
+        append(UInt8(truncatingIfNeeded: value))
+        append(UInt8(truncatingIfNeeded: value >> 8))
+    }
+
+    mutating func zip32(_ value: UInt32) {
+        zip16(UInt16(truncatingIfNeeded: value))
+        zip16(UInt16(truncatingIfNeeded: value >> 16))
     }
 }

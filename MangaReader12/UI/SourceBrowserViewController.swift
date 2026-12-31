@@ -235,6 +235,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
                 case .success(let options) where options.isValid:
                     self.remoteFilterOptions = options
                     self.remoteFilters = self.remoteFilters.sanitized(for: options)
+                    if !self.supportsRemoteSortOrder { self.remoteFilters.order = nil }
                     self.updateBrowseHeader()
                     // Saved filters must apply to the very first visible
                     // page; ignore the unfiltered in-flight response.
@@ -249,6 +250,10 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         }
     }
 
+    private var supportsRemoteSortOrder: Bool {
+        return !["local.hitomi", "kei.asmhentai.all"].contains(sourceRecord.manifest.id)
+    }
+
     @objc private func showBrowseMenu() {
         let controller = SourceDiscoverySheetViewController(
             categories: browseCategories,
@@ -258,6 +263,8 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             remoteOptions: remoteFilterOptions,
             remoteSelection: remoteFilters,
             hiddenCount: manuallyHiddenIDs.count,
+            hasTagNamespaces: sourceRecord.manifest.id == "local.hitomi",
+            supportsSortOrder: supportsRemoteSortOrder,
             allowsCanvasSample: sourceRecord.manifest.id == "kei.webtoons.en"
         )
         if remoteFilterOptions?.supportsTagIndex == true, let runtime = runtime {
@@ -934,6 +941,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
     private let load: Loader
     private let allowsExclusions: Bool
+    private let hasTagNamespaces: Bool
     private let onSave: ([String], [String]) -> Void
     private var included: [String]
     private var excluded: [String]
@@ -953,12 +961,13 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
     private let letterButton = UIButton(type: .system)
 
     init(
-        included: [String], excluded: [String], allowsExclusions: Bool,
+        included: [String], excluded: [String], allowsExclusions: Bool, hasTagNamespaces: Bool,
         loader: @escaping Loader, onSave: @escaping ([String], [String]) -> Void
     ) {
         self.included = included
         self.excluded = excluded
         self.allowsExclusions = allowsExclusions
+        self.hasTagNamespaces = hasTagNamespaces
         self.load = loader
         self.onSave = onSave
         super.init(style: .grouped)
@@ -993,6 +1002,8 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
         letterButton.addTarget(self, action: #selector(letterTapped), for: .touchUpInside)
 
         let controls = UIStackView(arrangedSubviews: [scopeButton, letterButton, mode])
+        scopeButton.isHidden = !hasTagNamespaces
+        mode.isHidden = !allowsExclusions
         controls.axis = .horizontal
         controls.spacing = 8
         controls.alignment = .center
@@ -1071,7 +1082,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return section == 0 ? "Selecionadas" : "Tags do Hitomi"
+        return section == 0 ? "Selecionadas" : "Tags da fonte"
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -1218,6 +1229,8 @@ private final class SourceDiscoverySheetViewController: UIViewController {
     private var remoteSelection: SourceRemoteFilterSelection
     private let hiddenCount: Int
     private let allowsCanvasSample: Bool
+    private let hasTagNamespaces: Bool
+    private let supportsSortOrder: Bool
 
     private let backdrop = UIControl()
     private let sheet = UIView()
@@ -1250,6 +1263,8 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         remoteOptions: SourceRemoteFilterOptions?,
         remoteSelection: SourceRemoteFilterSelection,
         hiddenCount: Int,
+        hasTagNamespaces: Bool,
+        supportsSortOrder: Bool,
         allowsCanvasSample: Bool
     ) {
         self.categories = categories
@@ -1259,6 +1274,8 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         self.remoteOptions = remoteOptions
         self.remoteSelection = remoteSelection
         self.hiddenCount = hiddenCount
+        self.hasTagNamespaces = hasTagNamespaces
+        self.supportsSortOrder = supportsSortOrder
         self.allowsCanvasSample = allowsCanvasSample
         super.init(nibName: nil, bundle: nil)
     }
@@ -1400,22 +1417,22 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                     subtitle: options.allowsTagExclusions
                         ? "1 toque: excluir (vermelho) • 2: incluir (azul) • 3: limpar. " +
                             "O site aplica os filtros antes da paginação."
-                        : "Toque para incluir ou remover. A Asura não permite excluir " +
-                            "gêneros pela API pública; resultados sem classificação " +
-                            "não são garantidos.",
+                        : "Toque para incluir uma tag ou limpar a seleção.",
                     choices: options.tags.map { ($0, $0) },
                     selection: .remoteTag
                 )
             }
-            addSection(
-                title: "TIPO DE OBRA",
-                subtitle: options.requiresSingleTypeStatus
-                    ? "Um tipo por vez. Nenhum marcado = todos."
-                    : "Escolha os tipos aceitos. Nenhum marcado = todos.",
-                choices: options.types.map { ($0, $0) },
-                selection: .remoteType
-            )
-            if tagIndexLoader == nil || options.statuses != ["Todos"] {
+            if options.types != ["Todos"] {
+                addSection(
+                    title: "TIPO DE OBRA",
+                    subtitle: options.requiresSingleTypeStatus
+                        ? "Um tipo por vez. Nenhum marcado = todos."
+                        : "Escolha os tipos aceitos. Nenhum marcado = todos.",
+                    choices: options.types.map { ($0, $0) },
+                    selection: .remoteType
+                )
+            }
+            if options.statuses != ["Todos"] {
                 addSection(
                     title: "STATUS",
                     subtitle: options.requiresSingleTypeStatus
@@ -1431,14 +1448,16 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                 choices: options.sorts.map { ($0, $0) },
                 selection: .remoteSort
             )
-            addSection(
-                title: "ORDEM",
-                subtitle: "Sem seleção = decrescente.",
-                choices: [
-                    ("Ascending", "Crescente"), ("Descending", "Decrescente")
-                ],
-                selection: .remoteOrder
-            )
+            if supportsSortOrder {
+                addSection(
+                    title: "ORDEM",
+                    subtitle: "Sem seleção = decrescente.",
+                    choices: [
+                        ("Ascending", "Crescente"), ("Descending", "Decrescente")
+                    ],
+                    selection: .remoteOrder
+                )
+            }
         }
 
         // Preserve older local exclusions if a source gains remote filters;
@@ -1479,9 +1498,7 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                 ? "Filtros enviados ao mecanismo da fonte antes da paginação. " +
                     "Os resultados dependem das tags cadastradas no site. " +
                     "Filtros locais antigos podem continuar ocultando itens."
-                : "A Asura permite apenas inclusão de gêneros via busca pública. " +
-                    "Não há exclusão remota de BL/GL e nem classificação garantida. " +
-                    "Status, tipo e ordem são enviados antes da paginação."
+                : "Esta fonte oferece inclusão de tags. Os filtros são aplicados antes da paginação."
         } else {
             infoLabel.text = "Os filtros de exclusão usam apenas tags informadas na " +
                 "listagem da fonte. A ausência de tags não comprova que a obra " +
@@ -1843,6 +1860,7 @@ private final class SourceDiscoverySheetViewController: UIViewController {
             included: remoteSelection.includedTags,
             excluded: remoteSelection.excludedTags,
             allowsExclusions: options.allowsTagExclusions,
+            hasTagNamespaces: hasTagNamespaces,
             loader: load
         ) { [weak self] included, excluded in
             guard let self = self else { return }

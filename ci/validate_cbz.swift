@@ -3,11 +3,21 @@ import Foundation
 @main
 struct SafeCBZHarness {
     static func main() {
-        guard CommandLine.arguments.count == 3 else {
+        let args = CommandLine.arguments
+        let exporting = args.count > 3 && args[1] == "--export"
+        guard args.count == 3 || exporting else {
             fputs("Uso: validate_cbz <zip> <destination>\n", stderr)
             exit(2)
         }
         do {
+            if exporting {
+                try SafeCBZArchive.write(
+                    pageURLs: args.dropFirst(3).map { URL(fileURLWithPath: $0) },
+                    to: URL(fileURLWithPath: args[2]),
+                    convertToPNG: { _ in nil }
+                )
+                return
+            }
             let output = URL(fileURLWithPath: CommandLine.arguments[2])
             try FileManager.default.createDirectory(
                 at: output, withIntermediateDirectories: true, attributes: nil

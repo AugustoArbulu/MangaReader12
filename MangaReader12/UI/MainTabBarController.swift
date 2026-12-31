@@ -512,7 +512,9 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
     private var activeQuery: String?
     private var generation = 0
     private var failedSources = 0
-    private var failedSourceNames: [String] = []
+    private var sourceFailures: [String: String] = [:]
+    private var activeSearchRequests = 0
+    private var admitSearchRequests: (() -> Void)?
     private var titleSourceIndex: [String: Set<String>] = [:]
     private var failuresButton: UIBarButtonItem?
     private var loading = false
@@ -584,29 +586,53 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
         .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func noteSourceFailure(_ source: InstalledSourceRecord) {
-        let name = source.manifest.name
-        if !failedSourceNames.contains(name) {
-            failedSourceNames.append(name)
+    private func updateSearchFailures() {
+        failedSources = sourceFailures.count
+        failuresButton?.title = failedSources == 0 ? "Falhas" : "Falhas (\(failedSources))"
+        failuresButton?.isEnabled = failedSources > 0
+    }
+
+    private func noteSourceFailure(_ source: InstalledSourceRecord, error: Error) {
+        let message = error.localizedDescription
+        let reason: String
+        if let range = message.range(of: "\\bHTTP[ :]+[1-5][0-9]{2}\\b",
+                                     options: [.regularExpression, .caseInsensitive]) {
+            reason = String(message[range])
+        } else if (error as NSError).domain == NSURLErrorDomain {
+            reason = "Falha de conexão (\((error as NSError).code))"
+        } else if message.localizedCaseInsensitiveContains("timeout") ||
+                    message.localizedCaseInsensitiveContains("timed out") {
+            reason = "Tempo de resposta excedido"
+        } else {
+            reason = "Erro da fonte ao processar a busca"
         }
-        failedSources = failedSourceNames.count
-        failuresButton?.title = "Falhas (\(failedSources))"
-        failuresButton?.isEnabled = true
+        sourceFailures[source.manifest.id] = reason
+        updateSearchFailures()
     }
 
     @objc private func showSourceFailures() {
-        guard !failedSourceNames.isEmpty else { return }
-        let names = Array(failedSourceNames.prefix(12))
-        let extra = failedSourceNames.count > names.count
-            ? "\n…e mais \(failedSourceNames.count - names.count) fontes." : ""
+        let failed = searchSources.filter { sourceFailures[$0.manifest.id] != nil }
+        guard !failed.isEmpty else { return }
+        let details = failed.prefix(12).map {
+            $0.manifest.name + " — " + (sourceFailures[$0.manifest.id] ?? "")
+        }
         let alert = UIAlertController(
-            title: "Fontes indisponíveis nesta busca",
-            message: names.joined(separator: "\n") + extra +
-                "\nOs demais resultados continuam disponíveis. " +
-                "A lista não garante que uma fonte sem resultados tenha sido consultada com sucesso.",
-            preferredStyle: .alert
+            title: "Falhas na busca", message: details.joined(separator: "\n"), preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+        if !loading {
+            alert.addAction(UIAlertAction(title: "Tentar todas novamente", style: .default) { [weak self] _ in
+                self?.loadBatch(failed)
+            })
+            if failed.count > 1 && failed.count <= 8 {
+                for source in failed {
+                    alert.addAction(UIAlertAction(title: "Tentar " + source.manifest.name,
+                                                  style: .default) { [weak self] _ in
+                        self?.loadBatch([source])
+                    })
+                }
+            }
+        }
+        alert.addAction(UIAlertAction(title: "Fechar", style: .cancel))
         present(alert, animated: true)
     }
 
@@ -655,7 +681,8 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
         loading = false
         activeQuery = nil
         failedSources = 0
-        failedSourceNames = []
+        sourceFailures = [:]
+        admitSearchRequests = nil
         titleSourceIndex = [:]
         failuresButton?.title = "Falhas"
         failuresButton?.isEnabled = false
@@ -701,10 +728,32 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
         updateLoadMoreFooter()
         do {
             let loader = try InstalledSourceRuntimeLoader.defaultLoader()
-            fetchNext(
-                index: 0, sources: sources, loader: loader,
-                query: query, token: token
-            )
+            var nextIndex = 0
+            var completed = 0
+            admitSearchRequests = { [weak self] in
+                guard let self = self, token == self.generation else { return }
+                while self.activeSearchRequests < 2 && nextIndex < sources.count {
+                    let source = sources[nextIndex]
+                    nextIndex += 1
+                    self.activeSearchRequests += 1
+                    self.fetchSource(source, loader: loader, query: query, token: token) { [weak self] in
+                        guard let self = self else { return }
+                        self.activeSearchRequests -= 1
+                        if token == self.generation {
+                            completed += 1
+                            if completed == sources.count {
+                                self.admitSearchRequests = nil
+                                self.finishSearchBatch()
+                            } else {
+                                self.navigationItem.prompt = "Fontes consultadas: \(completed)/\(sources.count)"
+                            }
+                        }
+                        self.admitSearchRequests?()
+                    }
+                }
+            }
+            navigationItem.prompt = "Buscando em \(sources.count) fontes…"
+            admitSearchRequests?()
         } catch {
             loading = false
             navigationItem.prompt = nil
@@ -713,89 +762,63 @@ final class GlobalSourceSearchViewController: UITableViewController, UISearchBar
         }
     }
 
-    private func fetchNext(
-        index: Int,
-        sources: [InstalledSourceRecord],
+    private func finishSearchBatch() {
+        loading = false
+        navigationItem.prompt = "\(matches.count) resultados • \(searchSources.count) fontes" +
+            (failedSources > 0 ? " • \(failedSources) falhas" : "")
+        if matches.isEmpty {
+            showEmptyState(failedSources == 0 ? "Nenhum resultado encontrado." :
+                "Sem resultados nas fontes respondentes. \(failedSources) fonte(s) falharam nesta busca.")
+        }
+        updateLoadMoreFooter()
+    }
+
+    private func fetchSource(
+        _ source: InstalledSourceRecord,
         loader: InstalledSourceRuntimeLoader,
         query: String,
-        token: Int
+        token: Int,
+        completion: @escaping () -> Void
     ) {
-        guard token == generation else { return }
-        guard index < sources.count else {
-            loading = false
-            navigationItem.prompt = "\(matches.count) resultados • \(searchSources.count) fontes" +
-                (failedSources > 0 ? " • \(failedSources) falhas" : "")
-            if matches.isEmpty {
-                showEmptyState(failedSources == 0
-                    ? "Nenhum resultado encontrado."
-                    : "Sem resultados nas fontes respondentes. " +
-                        String(failedSources) + " fonte(s) falharam nesta busca."
-                )
-            }
-            updateLoadMoreFooter()
-            return
-        }
-
-        let source = sources[index]
         let id = source.manifest.id
         let pageNumber = sourcePages[id]?.nextPage ?? 1
-        navigationItem.prompt = "Buscando \(index + 1)/\(sources.count): \(source.manifest.name)…"
-        loader.load(sourceID: id) { [weak self] loaded in
-            DispatchQueue.main.async {
+        func finish(_ result: Result<SourcePagedMangaResult, Error>) {
+            DispatchQueue.main.async { [weak self] in
+                defer { completion() }
                 guard let self = self, token == self.generation else { return }
-                switch loaded {
-                case .failure:
-                    self.noteSourceFailure(source)
+                switch result {
+                case .failure(let error):
+                    self.noteSourceFailure(source, error: error)
                     self.sourcePages[id] = PageState(nextPage: pageNumber, hasMore: false)
-                    self.fetchNext(
-                        index: index + 1, sources: sources, loader: loader,
-                        query: query, token: token
-                    )
-
-                case .success(let runtime):
-                    runtime.callDecoded(
-                        "search",
-                        arguments: [query, pageNumber, [] as [Any]],
-                        as: SourcePagedMangaResult.self
-                    ) { [weak self] response in
-                        DispatchQueue.main.async {
-                            guard let self = self, token == self.generation else { return }
-                            switch response {
-                            case .failure:
-                                self.noteSourceFailure(source)
-                                self.sourcePages[id] = PageState(
-                                    nextPage: pageNumber, hasMore: false
-                                )
-                            case .success(let page):
-                                for item in page.items.prefix(40) {
-                                    let key = id + "\u{1F}" + item.id
-                                    if self.seenIDs.insert(key).inserted {
-                                        self.matches.append(
-                                            SearchMatch(source: source, manga: item)
-                                        )
-                                        let titleKey = self.normalizedTitleKey(item.title)
-                                        if titleKey.count >= 3 {
-                                            self.titleSourceIndex[titleKey, default: []]
-                                                .insert(id)
-                                        }
-                                    }
-                                }
-                                self.sourcePages[id] = PageState(
-                                    nextPage: pageNumber + 1,
-                                    hasMore: page.hasNextPage &&
-                                        pageNumber < self.maxPagesPerSource
-                                )
-                                if !self.matches.isEmpty {
-                                    self.showEmptyState(nil)
-                                }
-                                self.tableView.reloadData()
-                            }
-                            self.fetchNext(
-                                index: index + 1, sources: sources,
-                                loader: loader, query: query, token: token
-                            )
+                case .success(let page):
+                    self.sourceFailures.removeValue(forKey: id)
+                    self.updateSearchFailures()
+                    for item in page.items.prefix(40) {
+                        let key = id + "\u{1F}" + item.id
+                        guard self.seenIDs.insert(key).inserted else { continue }
+                        self.matches.append(SearchMatch(source: source, manga: item))
+                        let titleKey = self.normalizedTitleKey(item.title)
+                        if titleKey.count >= 3 {
+                            self.titleSourceIndex[titleKey, default: []].insert(id)
                         }
                     }
+                    self.sourcePages[id] = PageState(nextPage: pageNumber + 1,
+                        hasMore: page.hasNextPage && pageNumber < self.maxPagesPerSource)
+                    if !self.matches.isEmpty { self.showEmptyState(nil) }
+                    self.tableView.reloadData()
+                }
+            }
+        }
+
+        loader.load(sourceID: id) { [weak self] loaded in
+            DispatchQueue.main.async {
+                guard let self = self, token == self.generation else { completion(); return }
+                switch loaded {
+                case .failure(let error):
+                    finish(.failure(error))
+                case .success(let runtime):
+                    runtime.callDecoded("search", arguments: [query, pageNumber, [] as [Any]],
+                                        as: SourcePagedMangaResult.self, completion: finish)
                 }
             }
         }
@@ -1457,8 +1480,15 @@ final class RepositoryCatalogViewController: UITableViewController {
     private var loading = false {
         didSet {
             navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = !loading }
+            updateAllButton.isEnabled = !loading
         }
     }
+    private lazy var updateAllButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.setTitle("Atualizar todas as fontes", for: .normal)
+        button.addTarget(self, action: #selector(updateAllTapped), for: .touchUpInside)
+        return button
+    }()
 
     init(manager: SourceLifecycleManager, repositoryURL: String) {
         self.manager = manager
@@ -1534,11 +1564,56 @@ final class RepositoryCatalogViewController: UITableViewController {
                 case .success(let value):
                     self.refreshResult = value
                     self.title = value.catalog.name
+                    self.updateCatalogFooter()
                     self.tableView.reloadData()
 
                 case .failure(let error):
                     self.showError(error)
                 }
+            }
+        }
+    }
+
+    private func updateCatalogFooter() {
+        guard refreshResult?.plans.contains(where: { $0.action == .update }) == true else {
+            tableView.tableFooterView = UIView()
+            return
+        }
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 50))
+        updateAllButton.frame = footer.bounds
+        updateAllButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        footer.addSubview(updateAllButton)
+        tableView.tableFooterView = footer
+    }
+
+    @objc private func updateAllTapped() {
+        guard !loading, let snapshot = refreshResult else { return }
+        let ids = Set(snapshot.plans.filter { $0.action == .update }.map { $0.sourceID })
+        let candidates = snapshot.catalog.sources.filter { ids.contains($0.id) }
+        guard !candidates.isEmpty else { return }
+        loading = true
+        updateNext(in: candidates, at: 0, failures: [])
+    }
+
+    private func updateNext(in candidates: [SourceManifest], at index: Int, failures: [String]) {
+        guard index < candidates.count else {
+            loading = false
+            navigationItem.prompt = nil
+            let updated = candidates.count - failures.count
+            let summary = "\(updated) de \(candidates.count) fontes atualizadas."
+            let details = failures.isEmpty ? summary : summary + "\n" + failures.joined(separator: "\n")
+            showMessage(title: "Atualização das fontes", message: details)
+            refreshCatalog()
+            return
+        }
+        let candidate = candidates[index]
+        navigationItem.prompt = "Atualizando \(index + 1)/\(candidates.count) • \(candidate.name)"
+        manager.installOrUpdate(manifest: candidate, repositoryURL: repositoryURL) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                var nextFailures = failures
+                if case .failure = result { nextFailures.append(candidate.name) }
+                self.updateNext(in: candidates, at: index + 1, failures: nextFailures)
             }
         }
     }

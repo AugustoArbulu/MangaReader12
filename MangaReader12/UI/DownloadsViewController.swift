@@ -51,8 +51,10 @@ final class DownloadsViewController: UITableViewController {
     private var repository: DownloadRepository?
     private var manager: ChapterDownloadManager?
     private var startupError: Error?
-    private var refreshTimer: Timer?
+    private var downloadObserver: NSObjectProtocol?
+    private var pendingRefresh: DispatchWorkItem?
     private var retryInFlight = Set<String>()
+    private var exportingChapter = false
     private let queueSummaryLabel = UILabel()
     private var storageInfo = "Armazenamento: calcular…"
     private var lastStorageRefresh: TimeInterval = 0
@@ -97,17 +99,16 @@ final class DownloadsViewController: UITableViewController {
         super.viewWillAppear(animated)
         reloadDownloads()
         refreshStorageIfNeeded(force: true)
-        startRefreshTimer()
+        observeDownloadChanges()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        refreshTimer?.invalidate()
-        refreshTimer = nil
+        stopObservingDownloadChanges()
     }
 
     deinit {
-        refreshTimer?.invalidate()
+        stopObservingDownloadChanges()
     }
 
     private func updateDemoTestButton() {
@@ -268,21 +269,31 @@ final class DownloadsViewController: UITableViewController {
         refreshStorageIfNeeded(force: true)
     }
 
-    private func startRefreshTimer() {
-        guard refreshTimer == nil else { return }
-        // The network downloads can be running on a different screen.
-        // Poll only while Downloads is visible, keeping iOS 12 compatible.
-        refreshTimer = Timer.scheduledTimer(
-            timeInterval: 1.5,
-            target: self,
-            selector: #selector(refreshTick),
-            userInfo: nil,
-            repeats: true
-        )
+    private func observeDownloadChanges() {
+        guard downloadObserver == nil else { return }
+        downloadObserver = NotificationCenter.default.addObserver(
+            forName: DownloadRepository.didChange, object: nil, queue: nil
+        ) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.scheduleDownloadRefresh() }
+        }
     }
 
-    @objc private func refreshTick() {
-        reloadDownloads()
+    private func scheduleDownloadRefresh() {
+        guard pendingRefresh == nil, downloadObserver != nil else { return }
+        let refresh = DispatchWorkItem { [weak self] in
+            guard let self = self, self.downloadObserver != nil else { return }
+            self.pendingRefresh = nil
+            self.reloadDownloads()
+        }
+        pendingRefresh = refresh
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: refresh)
+    }
+
+    private func stopObservingDownloadChanges() {
+        if let token = downloadObserver { NotificationCenter.default.removeObserver(token) }
+        downloadObserver = nil
+        pendingRefresh?.cancel()
+        pendingRefresh = nil
     }
 
     private func reloadDownloads() {
@@ -320,7 +331,7 @@ final class DownloadsViewController: UITableViewController {
         if records != previousRecords {
             refreshStorageIfNeeded(force: false)
         }
-        // Do not close swipe-action menus every 1.5 seconds when the list did
+        // Do not close swipe-action menus when the list did
         // not actually change (needed for Pause/Resume/Prioritize to be usable).
         if records != previousRecords ||
            startupError?.localizedDescription != previousError {
@@ -424,6 +435,14 @@ final class DownloadsViewController: UITableViewController {
         let remove = UITableViewRowAction(
             style: .destructive, title: "Remover"
         ) { [weak self] _, _ in self?.confirmRemoveDownload(record) }
+
+        if record.state == "completed" {
+            let export = UITableViewRowAction(style: .normal, title: "Exportar CBZ") { [weak self] _, _ in
+                self?.exportOfflineChapter(record)
+            }
+            export.backgroundColor = ThemeManager.shared.palette.accent
+            return [remove, export]
+        }
 
         if record.state == "paused" {
             let resume = UITableViewRowAction(
@@ -731,6 +750,62 @@ final class DownloadsViewController: UITableViewController {
         navigationItem.prompt = nil
         reloadDownloads()
         if let error = error { showError(error) }
+    }
+
+    private func exportOfflineChapter(_ record: DownloadListRecord) {
+        guard !exportingChapter, let manager = manager else { return }
+        exportingChapter = true
+        navigationItem.prompt = "Preparando capítulo offline…"
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("WebReader-CBZ-" + UUID().uuidString, isDirectory: true)
+            let result = Result { () -> URL in
+                guard let pages = try manager.localPages(sourceID: record.sourceID,
+                    mangaID: record.sourceMangaID, chapterID: record.sourceChapterID) else {
+                    throw ChapterDownloadError.missingCompletedFiles
+                }
+                let urls = pages.compactMap { URL(string: $0.imageUrl) }
+                guard urls.count == pages.count else { throw SafeCBZError.invalidArchive }
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " -_"))
+                let label = String((record.mangaTitle + " - " + record.chapterName).prefix(58))
+                let filename = label.components(separatedBy: allowed.inverted)
+                    .filter { !$0.isEmpty }.joined(separator: "_")
+                let url = folder.appendingPathComponent(filename.isEmpty ? "Capitulo" : filename)
+                    .appendingPathExtension("cbz")
+                try SafeCBZArchive.write(pageURLs: urls, to: url) {
+                    ImageCompatibilityDecoder.page($0)?.pngData()
+                }
+                return url
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.viewIfLoaded?.window != nil,
+                      self.navigationController?.topViewController === self else {
+                    self?.exportingChapter = false
+                    self?.navigationItem.prompt = nil
+                    try? FileManager.default.removeItem(at: folder)
+                    return
+                }
+                self.exportingChapter = false
+                self.navigationItem.prompt = nil
+                switch result {
+                case .failure(let error):
+                    try? FileManager.default.removeItem(at: folder)
+                    self.showError(error)
+                case .success(let url):
+                    let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    if let popover = share.popoverPresentationController {
+                        popover.sourceView = self.view
+                        popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY,
+                                                    width: 1, height: 1)
+                    }
+                    share.completionWithItemsHandler = { _, _, _, _ in
+                        try? FileManager.default.removeItem(at: folder)
+                    }
+                    self.present(share, animated: true)
+                }
+            }
+        }
     }
 
     private func open(_ record: DownloadListRecord) {

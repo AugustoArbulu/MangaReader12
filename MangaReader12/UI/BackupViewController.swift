@@ -59,7 +59,7 @@ final class BackupViewController: UITableViewController, UIDocumentPickerDelegat
             cell.selectionStyle = .default
         } else {
             cell.textLabel?.text = "Backup não inclui páginas offline; restaurar remove downloads existentes."
-            cell.detailTextLabel?.text = "Após restaurar em outro aparelho, reinstale as sources necessárias. O progresso e a Biblioteca permanecem no banco."
+            cell.detailTextLabel?.text = "Para guardar um capítulo, use Exportar CBZ em Downloads. Depois abra Biblioteca → Arquivos → Importar. Em outro aparelho, reinstale as fontes para abrir obras da Biblioteca."
             cell.textLabel?.numberOfLines = 0
             cell.detailTextLabel?.numberOfLines = 0
             cell.accessoryType = .none

@@ -151,6 +151,37 @@ class ArchiveTests(unittest.TestCase):
             True, 1
         )
 
+    def test_export_roundtrip_keeps_page_order_and_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            archive = root / "offline.cbz"
+            pages = [root / "z.bin", root / "a.bin"]
+            images = [png(2, 1), png(1, 2)]
+            for path, image in zip(pages, images):
+                path.write_bytes(image)
+            result = subprocess.run(
+                [str(self.binary), "--export", str(archive), *map(str, pages)],
+                text=True, capture_output=True, timeout=35,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with zipfile.ZipFile(archive) as book:
+                self.assertIsNone(book.testzip())
+                self.assertEqual([book.read(name) for name in book.namelist()], images)
+            self.run_import(archive.read_bytes(), True, 2)
+
+    def test_export_failure_does_not_leave_an_incomplete_cbz(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            archive = root / "offline.cbz"
+            page = root / "page.bin"
+            page.write_bytes(png())
+            result = subprocess.run(
+                [str(self.binary), "--export", str(archive), str(page), str(root / "missing")],
+                text=True, capture_output=True, timeout=35,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(archive.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

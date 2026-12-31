@@ -75,6 +75,8 @@ final class LibraryViewController: UITableViewController, UISearchResultsUpdatin
     private var selectedCategoryID: Int64?
     private var startupError: Error?
     private var latestReading: HistoryRecord?
+    private let snapshotQueue = DispatchQueue(label: "com.mangareader12.library-snapshot", qos: .userInitiated)
+    private var snapshotGeneration = 0
 
     init() {
         super.init(style: .plain)
@@ -156,40 +158,47 @@ final class LibraryViewController: UITableViewController, UISearchResultsUpdatin
             tableView.reloadData()
             return
         }
-        do {
-            categories = try categoryRepository?.list() ?? []
-            if let category = selectedCategoryID,
-               categories.contains(where: { $0.internalID == category }) {
-                allRecords = try repository.list(categoryID: category)
-            } else {
-                selectedCategoryID = nil
-                UserDefaults.standard.removeObject(forKey: "library.categoryID")
-                allRecords = try repository.list()
-            }
-            metrics = try repository.readingMetrics()
-            // Resolve source names once per refresh; never query the network per row.
-            if let lifecycle = try? SourceLifecycleManager.defaultManager(),
-               let sources = try? lifecycle.installedSources() {
-                sourceNames = Dictionary(uniqueKeysWithValues: sources.map {
+        snapshotGeneration += 1
+        let generation = snapshotGeneration
+        let selected = selectedCategoryID
+        let categoryRepository = self.categoryRepository
+        snapshotQueue.async { [weak self] in
+            do {
+                let categories = try categoryRepository?.list() ?? []
+                let category = selected.flatMap { id in
+                    categories.contains(where: { $0.internalID == id }) ? id : nil
+                }
+                let rows = try category.map { try repository.list(categoryID: $0) } ?? repository.list()
+                let metrics = try repository.readingMetrics()
+                let lifecycle = try? SourceLifecycleManager.defaultManager()
+                let sources = (try? lifecycle?.installedSources()) ?? []
+                let names = Dictionary(uniqueKeysWithValues: sources.map {
                     ($0.manifest.id, $0.manifest.name)
                 })
-            } else {
-                sourceNames = [:]
+                let progress = try? ReadingProgressRepository.defaultRepository()
+                let latest = try? progress?.mostRecentReadableHistory()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.snapshotGeneration == generation else { return }
+                    self.categories = categories
+                    self.selectedCategoryID = category
+                    if category == nil { UserDefaults.standard.removeObject(forKey: "library.categoryID") }
+                    self.allRecords = rows
+                    self.metrics = metrics
+                    self.sourceNames = names
+                    self.latestReading = latest
+                    self.startupError = nil
+                    self.configureContinueReadingHeader()
+                    self.applyLocalFilters()
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.snapshotGeneration == generation else { return }
+                    self.startupError = error
+                    self.records = []
+                    self.tableView.backgroundView = nil
+                    self.tableView.reloadData()
+                }
             }
-            if let progress = try? ReadingProgressRepository.defaultRepository(),
-               let history = try? progress.history() {
-                latestReading = history.first(where: { $0.sourceChapterID != nil })
-            } else {
-                latestReading = nil
-            }
-            configureContinueReadingHeader()
-            startupError = nil
-            applyLocalFilters()
-        } catch {
-            startupError = error
-            records = []
-            tableView.backgroundView = nil
-            tableView.reloadData()
         }
     }
 

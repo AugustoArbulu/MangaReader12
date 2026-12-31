@@ -166,6 +166,8 @@ final class BackupManager {
         "reader.doubleTapZoom",
         "reader.scaleMode",
         "reader.preloadNextChapter",
+        "reader.mangaModes.v1",
+        "reader.webtoonPositions.v1",
         "updates.feed.v1",
         "backgroundUpdates.enabled",
         "library.pinned.sources.v1"

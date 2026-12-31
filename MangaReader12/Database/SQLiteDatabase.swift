@@ -1650,11 +1650,12 @@ final class ReadingProgressRepository {
         manga: Manga,
         chapter: Chapter,
         pageIndex: Int,
-        totalPages: Int
+        totalPages: Int,
+        reachedEnd: Bool? = nil
     ) throws {
         try database.openAndMigrate()
         let safePage = max(0, pageIndex)
-        let completed = totalPages > 0 && safePage >= totalPages - 1
+        let completed = reachedEnd ?? (totalPages > 0 && safePage >= totalPages - 1)
         let now = Date().timeIntervalSince1970
 
         try database.withConnection { handle in
@@ -1907,7 +1908,11 @@ final class ReadingProgressRepository {
         )[sourceChapterID]
     }
 
-    func history() throws -> [HistoryRecord] {
+    func mostRecentReadableHistory() throws -> HistoryRecord? {
+        return try history(readableOnly: true).first
+    }
+
+    func history(readableOnly: Bool = false) throws -> [HistoryRecord] {
         try database.openAndMigrate()
 
         return try database.withConnection { handle in
@@ -1925,7 +1930,9 @@ final class ReadingProgressRepository {
                 FROM history h
                 JOIN manga m ON m.internal_id = h.manga_id
                 LEFT JOIN chapters c ON c.internal_id = h.chapter_id
-                ORDER BY h.last_read_at DESC;
+                \(readableOnly ? "WHERE c.source_chapter_id IS NOT NULL" : "")
+                ORDER BY h.last_read_at DESC, h.manga_id DESC
+                \(readableOnly ? "LIMIT 1" : "");
                 """,
                 handle: handle
             )
@@ -2001,6 +2008,12 @@ struct OfflineReaderSnapshot {
 }
 
 final class DownloadRepository {
+    static let didChange = Notification.Name("WebReaderDownloadsDidChange")
+
+    private func notifyChange() {
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
+    }
+
     private let database: SQLiteDatabase
 
     init(database: SQLiteDatabase) {
@@ -2104,6 +2117,7 @@ final class DownloadRepository {
                 handle: handle
             )
         }
+        notifyChange()
     }
 
     func setState(
@@ -2185,6 +2199,7 @@ final class DownloadRepository {
                 throw sqliteError(handle)
             }
         }
+        notifyChange()
     }
 
     func record(
@@ -2266,6 +2281,7 @@ final class DownloadRepository {
                 throw sqliteError(handle)
             }
         }
+        notifyChange()
     }
 
     // BEGIN BUILD70_FH_READONLY_DOWNLOAD_ROWS
@@ -2401,6 +2417,7 @@ final class DownloadRepository {
                 throw error
             }
         }
+        notifyChange()
     }
 
     func removeMissingFiles(fileManager: FileManager = .default) throws -> Int {
@@ -2527,6 +2544,7 @@ final class DownloadRepository {
                 throw error
             }
         }
+        notifyChange()
     }
 
 }

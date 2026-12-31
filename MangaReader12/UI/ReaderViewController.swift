@@ -617,6 +617,10 @@ final class ReaderViewController: UIViewController,
     private var pageDirection: ReaderPageDirection = ReaderPreferences.shared.pageDirection
     private var aspectRatios: [Int: CGFloat] = [:]
     private var lastPersistedIndex = -1
+    private var lastPersistedFraction: CGFloat?
+    private var lastPersistedEnd: Bool?
+    private var pendingWebtoonAnchor: (index: Int, progress: CGFloat)?
+    private static let progressQueue = DispatchQueue(label: "com.mangareader12.reading-progress", qos: .utility)
     private var initialPageIndex = 0
     private var didRestoreInitialPage = false
     private var controlsHidden = false
@@ -640,6 +644,7 @@ final class ReaderViewController: UIViewController,
     ) {
         self.sourceID = sourceID
         self.manga = manga
+        self.displayMode = ReaderPreferences.shared.displayMode(sourceID: sourceID, mangaID: manga.id)
         self.chapter = chapter
         self.pages = pages
         // Numeric chapter order wins when all chapters have valid numbers;
@@ -667,6 +672,10 @@ final class ReaderViewController: UIViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(saveVisibleProgress),
+            name: UIApplication.willResignActiveNotification, object: nil
+        )
 
         title = chapter.name
         let background = readerBackgroundColor()
@@ -856,6 +865,7 @@ final class ReaderViewController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        saveVisibleProgress()
 
         if isMovingFromParent || navigationController?.isBeingDismissed == true {
             scaleComparisonView.isHidden = true
@@ -863,6 +873,11 @@ final class ReaderViewController: UIViewController,
             UIApplication.shared.isIdleTimerDisabled = originalIdleTimerDisabled
             navigationController?.setNavigationBarHidden(false, animated: false)
         }
+    }
+
+    @objc private func saveVisibleProgress() {
+        guard didRestoreInitialPage, viewIfLoaded?.window != nil else { return }
+        persistProgress(index: currentPageIndex())
     }
 
     private func configureGestures() {
@@ -1180,6 +1195,9 @@ final class ReaderViewController: UIViewController,
         title = newChapter.name
         aspectRatios.removeAll()
         lastPersistedIndex = -1
+        lastPersistedFraction = nil
+        lastPersistedEnd = nil
+        pendingWebtoonAnchor = nil
         initialPageIndex = 0
         prefetchedChapterID = nil
         prefetchedChapterPages.removeAll()
@@ -1432,8 +1450,9 @@ final class ReaderViewController: UIViewController,
     @objc private func modeChanged() {
         closeScaleComparison()
         let current = currentPageIndex()
+        pendingWebtoonAnchor = nil
         displayMode = ReaderDisplayMode(rawValue: modeControl.selectedSegmentIndex) ?? .pages
-        ReaderPreferences.shared.displayMode = displayMode
+        ReaderPreferences.shared.setDisplayMode(displayMode, sourceID: sourceID, mangaID: manga.id)
         lastAppliedWebtoonFraction = -1
 
         layout.scrollDirection = displayMode == .pages ? .horizontal : .vertical
@@ -1506,12 +1525,22 @@ final class ReaderViewController: UIViewController,
         guard let repository = progressRepository else { return }
 
         do {
-            if let state = try repository.chapterState(
-                sourceID: sourceID,
-                sourceMangaID: manga.id,
-                sourceChapterID: chapter.id
-            ) {
-                initialPageIndex = state.lastPageRead
+            let state = try Self.progressQueue.sync {
+                try repository.chapterState(
+                    sourceID: sourceID,
+                    sourceMangaID: manga.id,
+                    sourceChapterID: chapter.id
+                )
+            }
+            if let state = state {
+                initialPageIndex = min(max(0, state.lastPageRead), max(0, pages.count - 1))
+                if displayMode == .webtoon {
+                    let fraction = preferences.webtoonFraction(sourceID: sourceID, mangaID: manga.id,
+                                                               chapterID: chapter.id, page: initialPageIndex)
+                    if fraction > 0 {
+                        pendingWebtoonAnchor = (initialPageIndex, CGFloat(fraction))
+                    }
+                }
             }
         } catch {
             initialPageIndex = 0
@@ -1568,6 +1597,11 @@ final class ReaderViewController: UIViewController,
                     self.layout.invalidateLayout()
                 }
             }
+            if let anchor = self.pendingWebtoonAnchor, anchor.index == indexPath.item {
+                self.pendingWebtoonAnchor = nil
+                self.collectionView.layoutIfNeeded()
+                self.restoreWebtoonPosition(anchor)
+            }
         }
 
         return cell
@@ -1587,9 +1621,6 @@ final class ReaderViewController: UIViewController,
         willDisplay cell: UICollectionViewCell,
         forItemAt indexPath: IndexPath
     ) {
-        if displayMode == .webtoon {
-            persistProgress(index: indexPath.item)
-        }
         if indexPath.item >= pages.count - 2 {
             prefetchUpcomingChapterIfNeeded(for: indexPath.item)
         }
@@ -1620,6 +1651,14 @@ final class ReaderViewController: UIViewController,
         updatePagePrompt()
         persistProgress(index: currentPageIndex())
         prefetchUpcomingChapterIfNeeded()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        pendingWebtoonAnchor = nil
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { saveVisibleProgress() }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -1681,13 +1720,23 @@ final class ReaderViewController: UIViewController,
     }
 
     private func persistProgress(index: Int) {
-        guard index >= 0,
-              index < pages.count,
-              index != lastPersistedIndex else {
+        guard pendingWebtoonAnchor == nil else { return }
+        let anchor = captureWebtoonPosition()
+        let index = anchor?.index ?? index
+        let fraction = anchor?.progress
+        let reachedEnd: Bool? = displayMode == .webtoon
+            ? aspectRatios[pages.count - 1] != nil &&
+                collectionView.contentOffset.y + collectionView.bounds.height >= collectionView.contentSize.height - 2
+            : nil
+        guard index >= 0, index < pages.count,
+              index != lastPersistedIndex || fraction != lastPersistedFraction ||
+                reachedEnd != lastPersistedEnd else {
             return
         }
 
         lastPersistedIndex = index
+        lastPersistedFraction = fraction
+        lastPersistedEnd = reachedEnd
 
         // Capture an immutable chapter snapshot: next/previous chapter may
         // change while SQLite persistence is queued on a background thread.
@@ -1696,14 +1745,26 @@ final class ReaderViewController: UIViewController,
         let currentSourceID = sourceID
         let pageCount = pages.count
         let repository = progressRepository
-        DispatchQueue.global(qos: .utility).async {
-            try? repository?.recordProgress(
-                sourceID: currentSourceID,
-                manga: currentManga,
-                chapter: currentChapter,
-                pageIndex: index,
-                totalPages: pageCount
-            )
+        Self.progressQueue.async {
+            guard let repository = repository else { return }
+            do {
+                try repository.recordProgress(sourceID: currentSourceID, manga: currentManga,
+                                              chapter: currentChapter, pageIndex: index, totalPages: pageCount,
+                                              reachedEnd: reachedEnd)
+                ReaderPreferences.shared.setWebtoonFraction(
+                    fraction.map { Double($0) }, sourceID: currentSourceID, mangaID: currentManga.id,
+                    chapterID: currentChapter.id, page: index
+                )
+            } catch {
+                // The next scroll or close can retry a failed write.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.chapter.id == currentChapter.id,
+                          self.lastPersistedIndex == index,
+                          self.lastPersistedFraction == fraction,
+                          self.lastPersistedEnd == reachedEnd else { return }
+                    self.lastPersistedIndex = -1
+                }
+            }
         }
     }
 }
