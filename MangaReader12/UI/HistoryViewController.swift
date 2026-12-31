@@ -2,6 +2,7 @@ import UIKit
 
 final class HistoryViewController: UITableViewController {
     private var records: [HistoryRecord] = []
+    private var coverDomainsBySource: [String: [String]] = [:]
     private var repository: ReadingProgressRepository?
     private var startupError: Error?
     private var resumeLatestOnOpen = false
@@ -68,6 +69,11 @@ final class HistoryViewController: UITableViewController {
 
         do {
             records = try repository.history()
+            let lifecycle = try? SourceLifecycleManager.defaultManager()
+            let sources = (try? lifecycle?.installedSources()) ?? []
+            coverDomainsBySource = Dictionary(uniqueKeysWithValues: sources.map {
+                ($0.manifest.id, $0.manifest.domains)
+            })
             startupError = nil
         } catch {
             startupError = error
@@ -129,7 +135,7 @@ final class HistoryViewController: UITableViewController {
             title: record.mangaTitle,
             subtitle: details.joined(separator: " • "),
             coverURL: record.cover,
-            allowedDomains: []
+            allowedDomains: coverDomainsBySource[record.sourceID] ?? []
         )
         cell.accessoryType = .disclosureIndicator
         return cell
