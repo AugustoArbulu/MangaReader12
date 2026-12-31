@@ -1,0 +1,52 @@
+name: WebReader system update QA
+
+on:
+  push:
+    branches:
+      - qa/ios-system-update
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Verify update manifest
+        run: |
+          swiftc MangaReader12/Core/WebReaderSystemUpdate.swift ci/test_webreader_system_update.swift \
+            -o "$RUNNER_TEMP/test-webreader-system-update"
+          "$RUNNER_TEMP/test-webreader-system-update"
+      - name: Prepare WebReader dependencies
+        run: |
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Compile WebReader for iOS 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr-system-update-build" CURRENT_PROJECT_VERSION=77 \
+            WEBREADER_SYSTEM_UPDATE_MANIFEST_URL=https://updates.example/manifest.plist \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
+            > "$RUNNER_TEMP/wr-system-update-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr-system-update-build.log"; exit 1; }
+          app="$RUNNER_TEMP/wr-system-update-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as plist:
+              info = plistlib.load(plist)
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          assert info["CFBundleVersion"] == "77"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["WebReaderSystemUpdateManifestURL"] == "https://updates.example/manifest.plist"
+          PY

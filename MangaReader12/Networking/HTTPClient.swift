@@ -328,7 +328,7 @@ final class HTTPClient {
     private let sessionDelegate: HTTPClientSessionDelegate
     private let session: URLSession
 
-    init(policy: HTTPPolicy, cookieStorage: HTTPCookieStorage = .shared) {
+    init(policy: HTTPPolicy, cookieStorage: HTTPCookieStorage? = .shared) {
         self.policy = policy
         self.sessionDelegate = HTTPClientSessionDelegate(policy: policy)
 
@@ -336,7 +336,7 @@ final class HTTPClient {
         configuration.timeoutIntervalForRequest = policy.timeout
         configuration.timeoutIntervalForResource = policy.timeout + 10
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpShouldSetCookies = true
+        configuration.httpShouldSetCookies = cookieStorage != nil
         configuration.httpCookieStorage = cookieStorage
         configuration.httpAdditionalHeaders = ["User-Agent": policy.userAgent]
 

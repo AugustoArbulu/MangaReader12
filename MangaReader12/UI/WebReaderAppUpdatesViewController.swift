@@ -5,11 +5,15 @@ import Darwin
 /// NOT an independently signed publisher manifest.
 /// This is deliberately SEPARATE from the existing chapter Updates tab and
 /// background Library updater. This screen verifies SHA/ZIP metadata for
-/// manually exported IPAs; it never installs or runs appinst.
+/// manually exported IPAs and can open the system installer for a provisioned channel.
 final class WebReaderAppUpdatesViewController: UITableViewController, UIDocumentPickerDelegate {
     private var checker: WebReaderUpdateChecker?
     private var signedChecker: WebReaderProductionSignedReleaseChecker?
     private var signedChannelBusy = false
+    private let systemUpdateChannel = WebReaderSystemUpdateChannel.configured(for: .main)
+    private var systemUpdateClient: HTTPClient?
+    private var didCheckSystemUpdateOnOpen = false
+    private var systemUpdateStatus = "Confirmação de instalação pelo iOS"
     // Store the actual owner-verified ECDSA envelope, never only a
     // .signedManifest provenance marker.
     private var authenticatedSignedEnvelopeData: Data?
@@ -113,6 +117,10 @@ final class WebReaderAppUpdatesViewController: UITableViewController, UIDocument
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !isIPCDiagnostic, !didCheckSystemUpdateOnOpen, systemUpdateChannel != nil {
+            didCheckSystemUpdateOnOpen = true
+            checkSystemUpdate(offerInstallation: false)
+        }
         // After an app kill, only inspect old partial downloads. Never
         // resume or delete on startup. User confirmation remains mandatory
         // for any later removal of aged cache files.
@@ -126,6 +134,11 @@ final class WebReaderAppUpdatesViewController: UITableViewController, UIDocument
         // Leaving this screen cannot accidentally trigger a later action.
         checker?.cancel()
         signedChecker?.cancel()
+        if systemUpdateClient != nil {
+            systemUpdateClient = nil
+            didCheckSystemUpdateOnOpen = false
+            systemUpdateStatus = "Confirmação de instalação pelo iOS"
+        }
         // Invalidate any progress dispatch that was queued before leaving.
         // Its session ID must no longer match the current screen state.
         downloadSessionID = nil
@@ -147,7 +160,7 @@ final class WebReaderAppUpdatesViewController: UITableViewController, UIDocument
         if isChimeraOneApp {
             return source == 5 ? 2 : 1
         }
-        if source == 1 { return 5 }
+        if source == 1 { return 6 }
         if source == 6 { return 8 }
         if source == 2 { return availableUpdate != nil ? 6 : 1 }
         if source == 3 { return 9 }
@@ -285,6 +298,19 @@ final class WebReaderAppUpdatesViewController: UITableViewController, UIDocument
                 "Chave pública, fingerprint, geração e bloqueios • sem rede"
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
+
+        case (1, 5):
+            cell.textLabel?.text = systemUpdateClient == nil
+                ? "Instalar atualização pelo iOS" : "Consultando canal do iOS…"
+            if systemUpdateChannel == nil {
+                cell.detailTextLabel?.text = "Disponível em builds provisionadas com um canal de distribuição."
+            } else {
+                cell.detailTextLabel?.text = systemUpdateStatus
+                if systemUpdateClient == nil {
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                }
+            }
 
         case (2, 0):
             cell.textLabel?.text = checking ?
@@ -725,6 +751,10 @@ final class WebReaderAppUpdatesViewController: UITableViewController, UIDocument
             copySignedChannelReadinessReport()
             return
         }
+        if selectedSection == 1, indexPath.row == 5, !isIPCDiagnostic {
+            checkSystemUpdate(offerInstallation: true)
+            return
+        }
         if selectedSection == 2, indexPath.row == 2 {
             if stagingIPA {
                 ipaStatus = "Cancelando transferência e descartando IPA parcial…"
@@ -947,6 +977,62 @@ final class WebReaderAppUpdatesViewController: UITableViewController, UIDocument
                 self.tableView.reloadData()
             }
         }
+    }
+
+    private func checkSystemUpdate(offerInstallation: Bool) {
+        guard let channel = systemUpdateChannel, systemUpdateClient == nil,
+              let host = channel.manifestURL.host, installedBuild > 0 else { return }
+        let current = installedBuild
+        let client = HTTPClient(
+            policy: HTTPPolicy(allowedDomains: [host], timeout: 15, maxRedirects: 0,
+                               maxResponseBytes: WebReaderSystemUpdateChannel.maximumManifestBytes),
+            cookieStorage: nil
+        )
+        systemUpdateClient = client
+        systemUpdateStatus = "Conferindo a versão disponível…"
+        tableView.reloadData()
+        client.send(HTTPRequest(url: channel.manifestURL.absoluteString)) { [weak self, weak client] result in
+            DispatchQueue.main.async {
+                guard let self = self, let client = client, self.systemUpdateClient === client else { return }
+                self.systemUpdateClient = nil
+                defer { self.tableView.reloadData() }
+                do {
+                    let response = try result.get()
+                    guard response.statusCode == 200,
+                          response.finalURL == channel.manifestURL.absoluteString else {
+                        self.systemUpdateStatus = "Canal indisponível (HTTP \(response.statusCode))."
+                        return
+                    }
+                    let update = try channel.inspect(response.data, installedBuild: current)
+                    self.systemUpdateStatus = "Build \(update.build) disponível."
+                    if offerInstallation {
+                        self.confirmSystemInstallation(update)
+                    }
+                } catch let error as WebReaderSystemUpdateChannel.ManifestError {
+                    self.systemUpdateStatus = error.localizedDescription
+                } catch {
+                    self.systemUpdateStatus = "Falha ao consultar o canal de instalação do iOS."
+                }
+            }
+        }
+    }
+
+    private func confirmSystemInstallation(_ update: WebReaderSystemUpdateChannel.Candidate) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: "Instalar Build \(update.build)?",
+            message: "O iOS vai conferir a assinatura e pedir sua confirmação para instalar.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Abrir instalador do iOS", style: .default) { [weak self] _ in
+            UIApplication.shared.open(update.installationURL, options: [:]) { opened in
+                guard !opened, let self = self else { return }
+                self.systemUpdateStatus = "O iOS não conseguiu abrir a instalação."
+                self.tableView.reloadData()
+            }
+        })
+        present(alert, animated: true)
     }
 
     // MARK: - User-owned local IPA QA, independent of GitHub Releases

@@ -21,6 +21,8 @@
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>WebReaderSystemUpdateManifestURL</key>
+    <string>$(WEBREADER_SYSTEM_UPDATE_MANIFEST_URL)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UILaunchStoryboardName</key>

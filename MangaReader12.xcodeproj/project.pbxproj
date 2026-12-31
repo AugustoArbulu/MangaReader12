@@ -49,6 +49,7 @@
 		A10000000000000000000029 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000029 /* Assets.xcassets */; };
 		A1000000000000000000002A /* WebReaderUpdateManifestVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002A /* WebReaderUpdateManifestVerifier.swift */; };
 		A1000000000000000000002B /* WebReaderUpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002B /* WebReaderUpdateChecker.swift */; };
+		A10000000000000000000072 /* WebReaderSystemUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000072 /* WebReaderSystemUpdate.swift */; };
 		A1000000000000000000002C /* WebReaderStrictJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002C /* WebReaderStrictJSON.swift */; };
 		A1000000000000000000002D /* WebReaderIPAStager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002D /* WebReaderIPAStager.swift */; };
 		A1000000000000000000002E /* WebReaderAppUpdatesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002E /* WebReaderAppUpdatesViewController.swift */; };
@@ -122,6 +123,7 @@
 		A20000000000000000000029 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A2000000000000000000002A /* WebReaderUpdateManifestVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderUpdateManifestVerifier.swift; sourceTree = "<group>"; };
 		A2000000000000000000002B /* WebReaderUpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderUpdateChecker.swift; sourceTree = "<group>"; };
+		A20000000000000000000072 /* WebReaderSystemUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderSystemUpdate.swift; sourceTree = "<group>"; };
 		A2000000000000000000002C /* WebReaderStrictJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderStrictJSON.swift; sourceTree = "<group>"; };
 		A2000000000000000000002D /* WebReaderIPAStager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderIPAStager.swift; sourceTree = "<group>"; };
 		A2000000000000000000002E /* WebReaderAppUpdatesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderAppUpdatesViewController.swift; sourceTree = "<group>"; };
@@ -210,6 +212,7 @@
 				A20000000000000000000025 /* SafeCBZArchive.swift */,
 				A2000000000000000000002A /* WebReaderUpdateManifestVerifier.swift */,
 				A2000000000000000000002B /* WebReaderUpdateChecker.swift */,
+				A20000000000000000000072 /* WebReaderSystemUpdate.swift */,
 				A2000000000000000000002C /* WebReaderStrictJSON.swift */,
 				A2000000000000000000002D /* WebReaderIPAStager.swift */,
 				A2000000000000000000002F /* WebReaderReleaseHTTPSProbe.swift */,
@@ -435,6 +438,7 @@
 				A10000000000000000000026 /* ComixBrowserProbeViewController.swift in Sources */,
 				A1000000000000000000002A /* WebReaderUpdateManifestVerifier.swift in Sources */,
 				A1000000000000000000002B /* WebReaderUpdateChecker.swift in Sources */,
+				A10000000000000000000072 /* WebReaderSystemUpdate.swift in Sources */,
 				A1000000000000000000002C /* WebReaderStrictJSON.swift in Sources */,
 				A1000000000000000000002D /* WebReaderIPAStager.swift in Sources */,
 				A1000000000000000000002E /* WebReaderAppUpdatesViewController.swift in Sources */,
