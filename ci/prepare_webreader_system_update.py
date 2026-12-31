@@ -11,7 +11,9 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
-from validate_webreader_ipa import APP_PREFIX, IPARejected, _digest_of, validate_ipa
+from validate_webreader_ipa import (
+    APP_PREFIX, EXECUTABLE, MAX_IPA_BYTES, IPARejected, _digest_of, validate_ipa,
+)
 
 
 def create_manifest(info, ipa_name):
@@ -44,15 +46,15 @@ def create_manifest(info, ipa_name):
 def read_signature(app, work, bundle_id):
     def run(*args):
         try:
-            return subprocess.run(args, check=True, capture_output=True).stdout
+            return subprocess.run(args, cwd=work, check=True, capture_output=True).stdout
         except (OSError, subprocess.CalledProcessError) as error:
             raise IPARejected(f"{Path(args[0]).name} could not verify the signed IPA") from error
 
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", app)
     entitlements = plistlib.loads(run("/usr/bin/codesign", "-d", "--entitlements", ":-", app))
     profile = plistlib.loads(run("/usr/bin/security", "cms", "-D", "-i", app / "embedded.mobileprovision"))
-    run("/usr/bin/codesign", "-d", "--extract-certificates=" + str(work / "signer-"), app)
-    if (work / "signer-0").read_bytes() not in profile.get("DeveloperCertificates", []):
+    run("/usr/bin/codesign", "-d", "--extract-certificates", app)
+    if (work / "codesign0").read_bytes() not in profile.get("DeveloperCertificates", []):
         raise IPARejected("the IPA signer is absent from the provisioning profile")
     expiration = profile.get("ExpirationDate")
     if (not isinstance(expiration, datetime)
@@ -73,6 +75,8 @@ def read_signature(app, work, bundle_id):
 def prepare(ipa, installed_build, output):
     if not output.name.lower().endswith(".plist"):
         raise IPARejected("the manifest output path must end in .plist")
+    if not ipa.is_file() or not 0 < ipa.stat().st_size <= MAX_IPA_BYTES:
+        raise IPARejected("missing or oversized IPA")
     with tempfile.TemporaryDirectory(prefix="webreader-ota-") as directory:
         work = Path(directory)
         snapshot = work / "input.ipa"
@@ -83,13 +87,12 @@ def prepare(ipa, installed_build, output):
             if APP_PREFIX + "embedded.mobileprovision" not in archive.namelist():
                 raise IPARejected("the IPA has no embedded Apple provisioning profile")
             info = plistlib.loads(archive.read(APP_PREFIX + "Info.plist"))
-        ipa_name = f"WebReader-{report['build']}.ipa"
-        manifest = create_manifest(info, ipa_name)
-        try:
-            subprocess.run(["/usr/bin/ditto", "-x", "-k", snapshot, work], check=True)
-        except (OSError, subprocess.CalledProcessError) as error:
-            raise IPARejected("extracting the IPA requires ditto on macOS") from error
-        read_signature(work / APP_PREFIX, work, report["bundleId"])
+            ipa_name = f"WebReader-{report['build']}.ipa"
+            manifest = create_manifest(info, ipa_name)
+            archive.extractall(work)
+        app = work / APP_PREFIX
+        (app / EXECUTABLE).chmod(0o700)
+        read_signature(app, work, report["bundleId"])
     with output.open("xb") as manifest_file:
         plistlib.dump(manifest, manifest_file, fmt=plistlib.FMT_XML)
     print(f"IPA filename on HTTPS host: {ipa_name}")
