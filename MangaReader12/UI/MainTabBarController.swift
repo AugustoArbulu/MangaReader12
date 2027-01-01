@@ -1761,7 +1761,7 @@ final class SettingsViewController: UITableViewController {
         _ tableView: UITableView,
         numberOfRowsInSection section: Int
     ) -> Int {
-        return 8
+        return 7
     }
 
     override func tableView(
@@ -1819,13 +1819,6 @@ final class SettingsViewController: UITableViewController {
             cell.selectionStyle = .none
 
         case 4:
-            cell.textLabel?.text = "Diagnósticos"
-            cell.detailTextLabel?.text = "Compatibilidade iOS 12 e subsistemas internos"
-            cell.accessoryType = .disclosureIndicator
-            cell.accessoryView = nil
-            cell.selectionStyle = .default
-
-        case 5:
             cell.textLabel?.text = "Biblioteca em grade"
             cell.detailTextLabel?.text = "Usar capas em grade como visualização preferida"
             cell.accessoryType = .none
@@ -1837,7 +1830,7 @@ final class SettingsViewController: UITableViewController {
             cell.accessoryView = toggle
             cell.selectionStyle = .none
 
-        case 6:
+        case 5:
             cell.textLabel?.text = "Atualizações do WebReader"
             cell.detailTextLabel?.text = "Versão instalada, releases assinados e novidades"
             cell.accessoryType = .disclosureIndicator
@@ -1891,13 +1884,7 @@ final class SettingsViewController: UITableViewController {
                 animated: true
             )
 
-        case 4:
-            navigationController?.pushViewController(
-                RootViewController(),
-                animated: true
-            )
-
-        case 6:
+        case 5:
             navigationController?.pushViewController(
                 WebReaderAppUpdatesViewController(),
                 animated: true

@@ -1,0 +1,134 @@
+name: WebReader Build 80 settings cleanup QA
+
+on:
+  push:
+    branches:
+      - qa/build80-settings-cleanup
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Xcode and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Verify CBZ export and import
+        run: python3 ci/test_safe_cbz.py
+      - name: Test reader work preferences
+        run: |
+          swiftc -swift-version 5 MangaReader12/UI/ReaderPreferences.swift \
+            ci/test_reader_work_preferences.swift -o "$RUNNER_TEMP/reader-work-preferences"
+          "$RUNNER_TEMP/reader-work-preferences"
+      - name: Verify reading integrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 MangaReader12/Core/Models.swift MangaReader12/Core/MihonBackup.swift \
+            MangaReader12/Core/OPDSCatalog.swift MangaReader12/Networking/HTTPClient.swift \
+            MangaReader12/UI/ReaderPreferences.swift ci/test_build79_integrations.swift -lz \
+            -o "$RUNNER_TEMP/reader-integrations"
+          "$RUNNER_TEMP/reader-integrations"
+          node ci/test_asurascans_offline.cjs
+          node ci/test_weebcentral_offline.cjs
+      - name: Compile unsigned WebReader for iOS 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr80-settings-build" CURRENT_PROJECT_VERSION=80 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
+            > "$RUNNER_TEMP/wr80-settings-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr80-settings-build.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr80-settings-build.log"
+      - name: Audit, sign and encrypt the QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/wr80-qa.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/Payload"
+          built="$RUNNER_TEMP/wr80-settings-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          app="$stage/Payload/MangaReader12.app"
+          /usr/bin/ditto "$built" "$app"
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as plist:
+              info = plistlib.load(plist)
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          assert info["CFBundleVersion"] == "80"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["CFBundleExecutable"] == "MangaReader12"
+          assert info["CFBundleDisplayName"] == "WebReader"
+          PY
+          test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
+          xcrun vtool -show-build "$app/MangaReader12" | grep -E '(minos|version) 12\.0'
+          /usr/bin/codesign --force --sign - --timestamp=none \
+            --entitlements ci/chimera_webreader_qa.entitlements "$app"
+          /usr/bin/codesign --verify --strict --verbose=2 "$app"
+          /usr/bin/codesign -d --entitlements :- "$app" > "$stage/actual-entitlements.plist"
+          python3 - "$stage/actual-entitlements.plist" ci/chimera_webreader_qa.entitlements <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as actual, open(sys.argv[2], "rb") as expected:
+              assert plistlib.load(actual) == plistlib.load(expected)
+          PY
+          cat > "$stage/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUQ6pqev+ZHCXibcvwmKLKs4Rst/owDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweV2ViUmVhZGVyIEJ1aWxkIDgwIFFBIHRyYW5zZmVyMB4X
+          DTI3MDEwMTA2NTkwMFoXDTI3MDEwMzA2NTkwMFowKTEnMCUGA1UEAwweV2ViUmVh
+          ZGVyIEJ1aWxkIDgwIFFBIHRyYW5zZmVyMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEA02U4KNfGQCQNvhjVuQhpUmOThYJmO8tf4Xqq5hGJrV58nQ6qOY+0
+          95JM+9fHXnNfa1oi5m99ibPAP/yYIULA8R1wIkO4RK8gCifq9IuJCtzJbr3eEpk6
+          FQoBBACVREYIepdkWDjpbcj3a6wbchm/pjTQOuDF3z9OFvvAwlbgXeA1QJS/34ZJ
+          vrpjm2JVb9cN1VVbNHSA8Pbm1A2xyYktvvz74BTRA3A8G0fbR7ym/7i60hNip6nd
+          98pVmOan6Qe8sdFt42M2vBhbo4nmaYLH47yqbqeCh0T9bIQV8yKKzmITWodHTYDH
+          0ny2lmdvQS02ebbyK3mI3TCFo5rWYRfbc9KthXIAO/L0LXm7ZV2hkj74K77G+Yfo
+          S395Ru5X5FPuSPNuZqA8yNh5kfuEvefJeP8gGLIYyzseyRK+W6Hv4Gny7rpPj2cY
+          SIxVU1okv8Glz7sSvQdYimqM/9XqV+cUfkrGy9Vu8hPY7RSWREVsclw/X9+KdFJZ
+          Ph1mhlkGMWqdAgMBAAGjUzBRMB0GA1UdDgQWBBTh0xenzYFqdNs6mjMdlyf7rxg5
+          HTAfBgNVHSMEGDAWgBTh0xenzYFqdNs6mjMdlyf7rxg5HTAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQCMGAHNMj6T8m+XDZ0u6YISPkVWxXf7JOlU
+          Arm2BxtH+i28FUOqIpMMCk7k2gcOXU/onLL46gyCLuhuvNI9foc8QB3EHpqTEiSS
+          tYGWRLnzkoQoi0+jy6+5GCljORMvyKlcerEhq4KtHUqReMwryKbPe5LPH57WRZ3V
+          aKmFOd1wicWNjHrapnBZHJ3m4kjtmn/k6CEhH0jY7NgtrJEN6HCaDrh5Nw5UH2C3
+          yb37hkmjMEgmmGI+TXKnUERex0iOI6KSSnaIh82vMlzTld2Ot+F0lCf11ln/H7pZ
+          vGV63+Ow7Kbq0z4nQzfLkaGuPO1V/JdNCGUrSIJ0VyUBSDOMFMyzJfQn7fawloc7
+          EQf0kqsj6NkqAWA42KiJCjjCzJCvVxPaU1+tZu0gyYNwTjpAwW0f84TYwsFfl1xx
+          oyCVDeKvwQ2CdOk6L8CDoPSgPVBEDt03ufz5gTDTVLgPhAwStj79d5nxx8pQN0gd
+          xW87FeuVCjLCcbM6rX7A3A8a2ZYWtas=
+          -----END CERTIFICATE-----
+          PEM
+          (
+            cd "$stage"
+            /usr/bin/zip -qry WebReader-Build80-Settings-Cleanup-iOS12-adhoc.ipa Payload
+            /usr/bin/unzip -tq WebReader-Build80-Settings-Cleanup-iOS12-adhoc.ipa
+          )
+          shasum -a 256 "$stage/WebReader-Build80-Settings-Cleanup-iOS12-adhoc.ipa"
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm \
+            -in "$stage/WebReader-Build80-Settings-Cleanup-iOS12-adhoc.ipa" \
+            -outform DER -out "$RUNNER_TEMP/WebReader-Build80-Settings-Cleanup.ipa.cms" \
+            -recip "$stage/recipient.pem" \
+            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - name: Upload only the encrypted package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebReader-Build80-Settings-Cleanup-encrypted
+          path: ${{ runner.temp }}/WebReader-Build80-Settings-Cleanup.ipa.cms
+          retention-days: 1
+          if-no-files-found: error
