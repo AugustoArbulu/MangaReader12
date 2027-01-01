@@ -144,9 +144,9 @@ private final class NativeBridge: NSObject, NativeBridgeExports {
     }
 
     private func perform(_ request: HTTPRequest, callback: JSValue) {
-        httpClient.sendReadingRequest(
-            request, mangaDexCompatibility: sourceID == MangaDexPublicHTTPS.sourceID
-        ) { [weak self] result in
+        let isMangaDex = sourceID == MangaDexPublicHTTPS.sourceID
+        let effectiveRequest = isMangaDex ? MangaDexChapterLanguage.current.apply(to: request) : request
+        httpClient.sendReadingRequest(effectiveRequest, mangaDexCompatibility: isMangaDex) { [weak self] result in
             guard let self = self else { return }
 
             switch result {

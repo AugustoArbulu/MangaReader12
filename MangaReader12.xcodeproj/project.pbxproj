@@ -81,6 +81,7 @@
 		A17900000000000000000004 /* OPDSCatalogViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000004 /* OPDSCatalogViewController.swift */; };
 		A18100000000000000000001 /* MangaDexHTTPResponseDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28100000000000000000001 /* MangaDexHTTPResponseDecoder.swift */; };
 		A18100000000000000000002 /* MangaDexPublicHTTPS.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28100000000000000000002 /* MangaDexPublicHTTPS.swift */; };
+		A18200000000000000000001 /* MangaDexChapterLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28200000000000000000001 /* MangaDexChapterLanguage.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -160,6 +161,7 @@
 		A27900000000000000000004 /* OPDSCatalogViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSCatalogViewController.swift; sourceTree = "<group>"; };
 		A28100000000000000000001 /* MangaDexHTTPResponseDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDexHTTPResponseDecoder.swift; sourceTree = "<group>"; };
 		A28100000000000000000002 /* MangaDexPublicHTTPS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDexPublicHTTPS.swift; sourceTree = "<group>"; };
+		A28200000000000000000001 /* MangaDexChapterLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDexChapterLanguage.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -216,6 +218,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000005 /* Models.swift */,
+				A28200000000000000000001 /* MangaDexChapterLanguage.swift */,
 				A20000000000000000000006 /* CoreDiagnostics.swift */,
 				A2000000000000000000001E /* BackupManager.swift */,
 				A20000000000000000000022 /* StorageManager.swift */,
@@ -419,6 +422,7 @@
 				A10000000000000000000001 /* AppDelegate.swift in Sources */,
 				A10000000000000000000002 /* RootViewController.swift in Sources */,
 				A10000000000000000000004 /* Models.swift in Sources */,
+				A18200000000000000000001 /* MangaDexChapterLanguage.swift in Sources */,
 				A10000000000000000000005 /* CoreDiagnostics.swift in Sources */,
 				A10000000000000000000006 /* SQLiteDatabase.swift in Sources */,
 				A10000000000000000000007 /* HTTPClient.swift in Sources */,
@@ -531,7 +535,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 81;
+				CURRENT_PROJECT_VERSION = 82;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -568,7 +572,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 81;
+				CURRENT_PROJECT_VERSION = 82;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",

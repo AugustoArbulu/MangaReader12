@@ -59,6 +59,10 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
     private let browseHeaderButton = UIButton(type: .system)
     private let browseHeaderHint = UILabel()
 
+    private var isMangaDex: Bool {
+        return sourceRecord.manifest.id == MangaDexPublicHTTPS.sourceID
+    }
+
     private lazy var sourceSearchController: UISearchController = {
         let controller = UISearchController(searchResultsController: nil)
         controller.obscuresBackgroundDuringPresentation = false
@@ -99,6 +103,11 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         )
         navigationItem.searchController = sourceSearchController
         navigationItem.hidesSearchBarWhenScrolling = false
+        if isMangaDex {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                title: "Idioma", style: .plain, target: self, action: #selector(showMangaDexLanguage)
+            )
+        }
         definesPresentationContext = true
         configureBrowseHeader()
         applyTheme()
@@ -164,7 +173,9 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             for: .normal
         )
 
-        if remoteFilterOptions != nil && remoteCount > 0 {
+        if isMangaDex {
+            browseHeaderHint.text = "Idioma dos capítulos: " + MangaDexChapterLanguage.current.title
+        } else if remoteFilterOptions != nil && remoteCount > 0 {
             browseHeaderHint.text = "Tags, tipo e status filtrados pelo site • paginação remota"
         } else if !canvasBLGLSampleIDs.isEmpty &&
             !excludedTags.isDisjoint(with: ["bl", "gl", "lgbtq"]) {
@@ -241,6 +252,22 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
 
     private var supportsRemoteSortOrder: Bool {
         return !["local.hitomi", "kei.asmhentai.all"].contains(sourceRecord.manifest.id)
+    }
+
+    @objc private func showMangaDexLanguage() {
+        let sheet = UIAlertController(title: "Idioma dos capítulos", message: nil, preferredStyle: .actionSheet)
+        for language in MangaDexChapterLanguage.allCases {
+            let label = (language == MangaDexChapterLanguage.current ? "✓ " : "") + language.title
+            sheet.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                guard let self = self, language != MangaDexChapterLanguage.current else { return }
+                MangaDexChapterLanguage.current = language
+                self.updateBrowseHeader()
+                self.loadFirstPage()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        present(sheet, animated: true)
     }
 
     @objc private func showBrowseMenu() {
@@ -2125,7 +2152,21 @@ final class MangaDetailsViewController: UITableViewController {
         _ tableView: UITableView,
         titleForHeaderInSection section: Int
     ) -> String? {
-        return section == 0 ? "Detalhes" : "Capítulos"
+        if section == 0 { return "Detalhes" }
+        if sourceRecord.manifest.id == MangaDexPublicHTTPS.sourceID, receivedRemoteChapters {
+            return "Capítulos • " + MangaDexChapterLanguage.current.title
+        }
+        return "Capítulos"
+    }
+
+    override func tableView(
+        _ tableView: UITableView,
+        titleForFooterInSection section: Int
+    ) -> String? {
+        guard section == 1, sourceRecord.manifest.id == MangaDexPublicHTTPS.sourceID,
+              receivedRemoteChapters, chapters.isEmpty else { return nil }
+        return "Nenhum capítulo em " + MangaDexChapterLanguage.current.title +
+            ". Volte ao catálogo do MangaDex para trocar o idioma."
     }
 
     override func tableView(
