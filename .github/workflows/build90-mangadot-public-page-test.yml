@@ -1,0 +1,41 @@
+name: WebReader MangaDot public page test
+
+on:
+  push:
+    branches:
+      - qa/build90-mangadot-public-page-test
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Xcode and dependencies
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          python3 ci/prepare_webreader_icons.py
+          bash ci/prepare_libwebp_ios.sh
+      - name: Verify MangaDot catalogue and chapter fixtures
+        run: |
+          swiftc -swift-version 5 MangaReader12/Networking/HTTPClient.swift \
+            MangaReader12/Core/MangaDotSourceTest.swift ci/test_build89_mangadot_origin.swift \
+            -o "$RUNNER_TEMP/test-mangadot-source"
+          "$RUNNER_TEMP/test-mangadot-source"
+      - name: Compile WebReader for iOS 12
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr90" CURRENT_PROJECT_VERSION=90 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
+            > "$RUNNER_TEMP/wr90-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr90-build.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr90-build.log"
+          app="$RUNNER_TEMP/wr90/Build/Products/Release-iphoneos/MangaReader12.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")" = 12.0
