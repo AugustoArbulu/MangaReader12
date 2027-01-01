@@ -23,6 +23,13 @@ enum MangaDotSourceTest {
                 ?? "Capítulo"
         }
 
+        var publicLink: String {
+            let base = "https://\(MangaDotSourceTest.host)/chapter/\(id)"
+            return isUserUpload ? base + "?source=user" : base
+        }
+
+        var routeKind: String { return isUserUpload ? "uploads" : "chapters" }
+
         var subtitle: String {
             let credit = groups.isEmpty ? "Grupo não informado" : groups.joined(separator: ", ")
             return [credit, language].compactMap { $0 }.joined(separator: " · ")
@@ -31,6 +38,7 @@ enum MangaDotSourceTest {
 
     enum Failure: Error, LocalizedError {
         case emptySearch
+        case unsupportedLink
         case invalidURL
         case unexpectedCatalogue
         case unexpectedChapters
@@ -40,6 +48,7 @@ enum MangaDotSourceTest {
         var errorDescription: String? {
             switch self {
             case .emptySearch: return "Digite o título de uma obra."
+            case .unsupportedLink: return "Use um título ou um link público de capítulo do MangaDot."
             case .invalidURL: return "O endereço da consulta é inválido."
             case .unexpectedCatalogue: return "A resposta veio em um formato diferente do catálogo esperado."
             case .unexpectedChapters: return "A resposta veio em um formato diferente da lista de capítulos esperada."
@@ -109,9 +118,27 @@ enum MangaDotSourceTest {
 
     private struct Problem: Decodable { let code: String? }
 
+    static func chapter(fromPublicLink text: String) -> Chapter? {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let link = URLComponents(string: input), link.scheme?.lowercased() == "https",
+              let domain = link.host?.lowercased(),
+              domain == host || domain == "mangadot.to",
+              link.port == nil, link.user == nil, link.password == nil else { return nil }
+
+        let segments = link.path.split(separator: "/")
+        guard segments.count == 2, segments[0] == "chapter",
+              let id = Int(segments[1]), id > 0, String(id) == segments[1] else { return nil }
+        let source = link.queryItems?.first(where: { $0.name == "source" })?.value
+        return Chapter(
+            id: id, number: nil, title: nil, language: nil, groups: [],
+            isUserUpload: source == "user"
+        )
+    }
+
     static func searchRequest(_ query: String) throws -> HTTPRequest {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !search.isEmpty else { throw Failure.emptySearch }
+        guard URLComponents(string: search)?.scheme == nil else { throw Failure.unsupportedLink }
         return try jsonRequest("/api/search", query: [
             URLQueryItem(name: "search", value: search),
             URLQueryItem(name: "page", value: "1"),
@@ -124,8 +151,7 @@ enum MangaDotSourceTest {
     }
 
     static func pagesRequest(_ chapter: Chapter) throws -> HTTPRequest {
-        let collection = chapter.isUserUpload ? "uploads" : "chapters"
-        return try jsonRequest("/api/\(collection)/\(chapter.id)/images")
+        return try jsonRequest("/api/\(chapter.routeKind)/\(chapter.id)/images")
     }
 
     private static func jsonRequest(_ path: String, query: [URLQueryItem] = []) throws -> HTTPRequest {
@@ -185,6 +211,26 @@ enum MangaDotSourceTest {
             throw Failure.imageOutsideSource
         }
         return HTTPRequest(url: url.absoluteString, headers: ["Accept": "image/*"])
+    }
+
+    static func failureDetails(_ response: HTTPResponse) -> String? {
+        guard !(200..<300).contains(response.statusCode) else { return nil }
+
+        var details: [String] = []
+        let contentType = response.headers.first {
+            $0.key.caseInsensitiveCompare("content-type") == .orderedSame
+        }?.value.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+        if let contentType = contentType,
+           contentType.range(of: "^[a-z0-9.+-]{1,24}/[a-z0-9.+-]{1,32}$", options: .regularExpression) != nil {
+            details.append(contentType)
+        }
+
+        if let problem = try? JSONDecoder().decode(Problem.self, from: response.data),
+           let code = problem.code?.lowercased(),
+           code.range(of: "^[a-z]{2,16}(_[a-z]{2,16}){1,3}$", options: .regularExpression) != nil {
+            details.append("código " + code)
+        }
+        return details.joined(separator: " · ").mangaDotTestText
     }
 
     static func responseSummary(_ response: HTTPResponse) -> String {

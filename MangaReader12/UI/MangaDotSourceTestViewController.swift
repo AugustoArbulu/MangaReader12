@@ -59,7 +59,7 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         case .catalogue:
             title = "MangaDot · teste nativo"
             let bar = UISearchBar(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
-            bar.placeholder = "Buscar uma obra"
+            bar.placeholder = "Título ou link de capítulo"
             bar.text = Probe.sampleTitle
             bar.delegate = self
             ThemeManager.shared.style(searchBar: bar)
@@ -70,6 +70,11 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
             loadChapters(work)
         case .page(let chapter):
             title = chapter.displayTitle
+            report.append("Versão · \(chapter.id) · \(chapter.routeKind)")
+            if !chapter.groups.isEmpty || chapter.language != nil {
+                report.append("Tradução · " + chapter.subtitle)
+            }
+            report.append(chapter.publicLink)
             loadFirstPage(chapter)
         }
     }
@@ -97,7 +102,7 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
     ) -> UITableViewCell {
         if indexPath.section == 0 {
             if searchBar != nil && indexPath.row == 0 {
-                let cell = makeTextCell("Testar catálogo")
+                let cell = makeTextCell("Testar título ou capítulo")
                 cell.textLabel?.textColor = ThemeManager.shared.palette.accent
                 cell.selectionStyle = loading ? .none : .default
                 cell.accessibilityTraits = loading ? [.button, .notEnabled] : .button
@@ -184,10 +189,18 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
     private func loadCatalogue() {
         guard !loading else { return }
         searchBar?.resignFirstResponder()
+        let text = searchBar?.text ?? ""
+        if let chapter = Probe.chapter(fromPublicLink: text) {
+            navigationController?.pushViewController(
+                MangaDotSourceTestViewController(screen: .page(chapter), client: client, report: []),
+                animated: true
+            )
+            return
+        }
         items = []
         report = []
         do {
-            let request = try Probe.searchRequest(searchBar?.text ?? "")
+            let request = try Probe.searchRequest(text)
             run("Catálogo", request: request, decode: Probe.decodeWorks) { [weak self] works in
                 self?.items = works.map(Item.work)
                 return works.isEmpty ? "nenhuma obra encontrada" : "\(works.count) obra(s)"
@@ -262,7 +275,7 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
                     }
                 } else {
                     value = nil
-                    status = summary
+                    status = [summary, Probe.failureDetails(response)].compactMap { $0 }.joined(separator: " · ")
                 }
             case .failure(let error):
                 value = nil
