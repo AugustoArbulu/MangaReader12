@@ -209,19 +209,8 @@ final class LinkedWorksViewController: UITableViewController, UISearchResultsUpd
         if indexPath.section == 0 {
             open(links[indexPath.row])
         } else {
-            let target = candidates[indexPath.row]
-            let alert = UIAlertController(
-                title: "Vincular versões?",
-                message: "\(target.title) • \(sourceName(target.identity))",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Vincular", style: .default) { [weak self] _ in
-                guard let self = self else { return }
-                self.organization.link(self.work, to: target)
-                self.reloadWorks()
-            })
-            present(alert, animated: true)
+            organization.link(work, to: candidates[indexPath.row])
+            reloadWorks()
         }
     }
 
@@ -249,6 +238,7 @@ final class LinkedWorksViewController: UITableViewController, UISearchResultsUpd
         }
         do {
             let loader = try InstalledSourceRuntimeLoader.defaultLoader()
+            navigationItem.searchController?.isActive = false
             opening = true
             navigationItem.prompt = "Carregando fonte…"
             loader.load(sourceID: item.identity.sourceID) { [weak self] result in
@@ -259,7 +249,6 @@ final class LinkedWorksViewController: UITableViewController, UISearchResultsUpd
                     guard self.navigationController?.topViewController === self else { return }
                     switch result {
                     case .success(let runtime):
-                        self.navigationItem.searchController?.isActive = false
                         let summary = SourceMangaSummary(
                             id: item.identity.mangaID, title: item.title, cover: item.cover, url: item.url
                         )

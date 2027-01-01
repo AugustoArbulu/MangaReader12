@@ -1150,7 +1150,7 @@ final class ReaderViewController: UIViewController,
                 style: .default
             ) { [weak self] _ in self?.changeChapter(to: next) })
         }
-        if pageResolver != nil && adjacentChapter(forward: true) != nil {
+        if pageResolver != nil && chaptersInReadingOrder.count > 1 {
             sheet.addAction(UIAlertAction(title: "Próximo não lido", style: .default) { [weak self] _ in
                 self?.openNextUnreadChapter()
             })

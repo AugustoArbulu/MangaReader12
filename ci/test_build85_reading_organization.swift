@@ -65,6 +65,17 @@ struct ReadingOrganizationTests {
         precondition(ChapterReadingOrder.ordered([distinct[2], distinct[1], distinct[0]]) ==
             [distinct[0], distinct[1], distinct[2]])
 
+        let volumes = [
+            chapter("first-1", 1, volume: 1),
+            chapter("second-1", 1, volume: 2),
+            chapter("first-2", 2, volume: 1),
+            chapter("second-2", 2, volume: 2)
+        ]
+        precondition(ChapterReadingOrder.nextUnread(
+            after: "first-2", in: volumes, readIDs: ["first-1"], group: nil)?.id == "second-1")
+        precondition(ChapterReadingOrder.nextUnread(
+            after: "second-1", in: volumes, readIDs: [], group: nil)?.id == "second-2")
+
         let suite = "WebReader.build85." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

@@ -108,12 +108,24 @@ enum ChapterReadingOrder {
         readIDs: Set<String>,
         group: ChapterGroupPreference?
     ) -> Chapter? {
-        guard let index = chapters.firstIndex(where: { $0.id == currentID }) else { return nil }
+        // When every volume is identified, a later volume may restart at
+        // chapter one. Keep editions in their existing order within a volume.
+        let readingOrder: [Chapter]
+        if chapters.allSatisfy({ $0.volume?.isFinite == true && $0.number?.isFinite == true }) {
+            readingOrder = chapters.enumerated().sorted {
+                let leftVolume = $0.element.volume ?? 0
+                let rightVolume = $1.element.volume ?? 0
+                return leftVolume == rightVolume ? $0.offset < $1.offset : leftVolume < rightVolume
+            }.map { $0.element }
+        } else {
+            readingOrder = chapters
+        }
+        guard let index = readingOrder.firstIndex(where: { $0.id == currentID }) else { return nil }
 
-        let currentNumber = ReadingChapterNumber(chapters[index])
+        let currentNumber = ReadingChapterNumber(readingOrder[index])
         let readNumbers = Set(chapters.lazy.filter { readIDs.contains($0.id) }
             .compactMap(ReadingChapterNumber.init))
-        let candidates = chapters.suffix(from: index + 1).filter { chapter in
+        let candidates = readingOrder.suffix(from: index + 1).filter { chapter in
             guard !readIDs.contains(chapter.id) else { return false }
             if let number = ReadingChapterNumber(chapter),
                number == currentNumber || readNumbers.contains(number) { return false }
