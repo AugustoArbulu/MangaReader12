@@ -1,5 +1,11 @@
 import Foundation
 
+// Same Foundation-only test boundary used by the reader preferences suite.
+enum ReaderDisplayMode: Int {
+    case pages = 0
+    case webtoon = 1
+}
+
 @main
 struct ReadingIntegrationTests {
     static func main() throws {
