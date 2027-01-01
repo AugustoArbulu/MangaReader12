@@ -2056,6 +2056,12 @@ final class MangaDetailsViewController: UITableViewController {
 
     private var manga: Manga?
     private var chapters: [Chapter] = []
+    private var visibleChapters: [Chapter] = []
+    private let readingOrganization = ReadingOrganizationStore.shared
+
+    private var workIdentity: ReadingWorkIdentity {
+        return ReadingWorkIdentity(sourceID: sourceRecord.manifest.id, mangaID: summary.id)
+    }
     private var pendingRequests = 0
     private var libraryRepository: LibraryRepository?
     private var readingRepository: ReadingProgressRepository?
@@ -2114,16 +2120,16 @@ final class MangaDetailsViewController: UITableViewController {
             target: self,
             action: #selector(libraryTapped)
         )
-        let migrateButton = UIBarButtonItem(
-            title: "Migrar",
+        let moreButton = UIBarButtonItem(
+            title: "Mais",
             style: .plain,
             target: self,
-            action: #selector(migrationTapped)
+            action: #selector(moreTapped)
         )
         navigationItem.rightBarButtonItems = [
             refreshButton,
             libraryButton,
-            migrateButton
+            moreButton
         ]
 
         do {
@@ -2154,7 +2160,62 @@ final class MangaDetailsViewController: UITableViewController {
     }
 
 
-    @objc private func migrationTapped() {
+    @objc private func moreTapped() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        if !ChapterGroupPreference.availableGroups(in: chapters).isEmpty ||
+            readingOrganization.group(for: workIdentity) != nil {
+            sheet.addAction(UIAlertAction(title: "Grupo de tradução", style: .default) { [weak self] _ in
+                self?.showChapterGroups()
+            })
+        }
+        if let repository = libraryRepository {
+            sheet.addAction(UIAlertAction(title: "Fontes vinculadas", style: .default) { [weak self] _ in
+                self?.showLinkedWorks(repository: repository)
+            })
+        }
+        if isInLibrary {
+            sheet.addAction(UIAlertAction(title: "Migrar", style: .default) { [weak self] _ in
+                self?.migrationTapped()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.last
+        present(sheet, animated: true)
+    }
+
+    private func showChapterGroups() {
+        let selection = readingOrganization.group(for: workIdentity)
+        var groups = ChapterGroupPreference.availableGroups(in: chapters)
+        if let selection = selection, !groups.contains(where: {
+            ChapterGroupPreference.identity(for: $0) == ChapterGroupPreference.identity(for: selection.group)
+        }) {
+            groups.insert(selection.group, at: 0)
+        }
+        let picker = ChapterGroupPickerViewController(groups: groups, selection: selection) { [weak self] choice in
+            guard let self = self else { return }
+            self.readingOrganization.setGroup(choice, for: self.workIdentity)
+            self.updateVisibleChapters()
+            self.tableView.reloadData()
+        }
+        navigationController?.pushViewController(picker, animated: true)
+    }
+
+    private func showLinkedWorks(repository: LibraryRepository) {
+        let work = LinkedReadingWork(
+            identity: workIdentity, title: manga?.title ?? summary.title,
+            cover: manga?.cover ?? summary.cover, url: manga?.url ?? summary.url
+        )
+        navigationController?.pushViewController(
+            LinkedWorksViewController(work: work, library: repository), animated: true
+        )
+    }
+
+    private func updateVisibleChapters() {
+        let preference = readingOrganization.group(for: workIdentity)
+        visibleChapters = preference?.visibleChapters(from: chapters) ?? chapters
+    }
+
+    private func migrationTapped() {
         guard isInLibrary,
               let manga = manga else {
             showMessage(
@@ -2221,7 +2282,6 @@ final class MangaDetailsViewController: UITableViewController {
         }
 
         items[1].title = isInLibrary ? "Remover" : "Biblioteca"
-        items[2].isEnabled = isInLibrary
     }
 
     // Use downloaded chapters already persisted in SQLite before refreshing
@@ -2235,6 +2295,7 @@ final class MangaDetailsViewController: UITableViewController {
 
         manga = snapshot.manga
         chapters = snapshot.chapters
+        updateVisibleChapters()
         hasCachedOfflineManga = true
         hasCachedOfflineChapters = true
         tableView.reloadData()
@@ -2300,6 +2361,7 @@ final class MangaDetailsViewController: UITableViewController {
                 case .success(let chapters):
                     self.receivedRemoteChapters = true
                     self.chapters = chapters
+                    self.updateVisibleChapters()
                     self.reloadReadingStates()
                     self.tableView.reloadSections(
                         IndexSet(integer: 1),
@@ -2377,6 +2439,10 @@ final class MangaDetailsViewController: UITableViewController {
         _ tableView: UITableView,
         titleForFooterInSection section: Int
     ) -> String? {
+        if section == 1, visibleChapters.isEmpty, !chapters.isEmpty,
+           let preference = readingOrganization.group(for: workIdentity) {
+            return "Nenhum capítulo de \(preference.group). Para ver todos, abra Mais → Grupo de tradução."
+        }
         guard section == 1, sourceRecord.manifest.id == MangaDexPublicHTTPS.sourceID,
               receivedRemoteChapters, chapters.isEmpty else { return nil }
         return "Nenhum capítulo em " + MangaDexChapterLanguage.current.title +
@@ -2391,7 +2457,7 @@ final class MangaDetailsViewController: UITableViewController {
             return 1
         }
 
-        return chapters.count
+        return visibleChapters.count
     }
 
     override func tableView(
@@ -2421,7 +2487,7 @@ final class MangaDetailsViewController: UITableViewController {
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: identifier)
         ThemeManager.shared.style(cell: cell)
 
-        let chapter = chapters[indexPath.row]
+        let chapter = visibleChapters[indexPath.row]
         cell.textLabel?.text = chapter.name
 
         var detailParts: [String] = []
@@ -2469,7 +2535,7 @@ final class MangaDetailsViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
 
         guard indexPath.section == 1 else { return }
-        loadPages(for: chapters[indexPath.row])
+        loadPages(for: visibleChapters[indexPath.row])
     }
 
     private func loadPages(for chapter: Chapter) {
@@ -2838,7 +2904,7 @@ final class MangaDetailsViewController: UITableViewController {
             return nil
         }
 
-        let chapter = chapters[indexPath.row]
+        let chapter = visibleChapters[indexPath.row]
         let state = chapterStates[chapter.id]
         let read = state?.isRead ?? false
 

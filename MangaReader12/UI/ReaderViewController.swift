@@ -10,6 +10,7 @@ enum ReaderError: Error, LocalizedError {
     case invalidImageResponse(String)
     case httpStatus(Int)
     case noPages
+    case readingProgressUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -21,6 +22,8 @@ enum ReaderError: Error, LocalizedError {
             return "Image server returned HTTP \(status)."
         case .noPages:
             return "This chapter returned no pages."
+        case .readingProgressUnavailable:
+            return "O progresso de leitura está indisponível."
         }
     }
 }
@@ -685,6 +688,8 @@ final class ReaderViewController: UIViewController,
     private let originalIdleTimerDisabled: Bool
     private let preferences = ReaderPreferences.shared
     private let chaptersInReadingOrder: [Chapter]
+    private let chapterGroup: ChapterGroupPreference?
+    private var findingNextUnread = false
     private let pageResolver: ((Chapter, @escaping (Result<[Page], Error>) -> Void) -> Void)?
 
     private let layout = UICollectionViewFlowLayout()
@@ -759,17 +764,10 @@ final class ReaderViewController: UIViewController,
         self.lightMode = settings.lightMode
         self.chapter = chapter
         self.pages = pages
-        // Numeric chapter order wins when all chapters have valid numbers;
-        // otherwise sources normally list newest first, so reverse that list.
-        if !chapters.isEmpty && chapters.allSatisfy({ $0.number?.isFinite == true }) {
-            self.chaptersInReadingOrder = chapters.enumerated().sorted {
-                let left = $0.element.number ?? 0
-                let right = $1.element.number ?? 0
-                return left == right ? $0.offset > $1.offset : left < right
-            }.map { $0.element }
-        } else {
-            self.chaptersInReadingOrder = Array(chapters.reversed())
-        }
+        self.chaptersInReadingOrder = ChapterReadingOrder.ordered(chapters)
+        self.chapterGroup = ReadingOrganizationStore.shared.group(
+            for: ReadingWorkIdentity(sourceID: sourceID, mangaID: manga.id)
+        )
         self.pageResolver = resolvePages
         self.imageLoader = ReaderImageLoader(
             manifest: manifest, lightMode: settings.lightMode, originPolicy: originPolicy
@@ -1151,6 +1149,11 @@ final class ReaderViewController: UIViewController,
                 title: "Próximo: \(next.name)",
                 style: .default
             ) { [weak self] _ in self?.changeChapter(to: next) })
+        }
+        if pageResolver != nil && adjacentChapter(forward: true) != nil {
+            sheet.addAction(UIAlertAction(title: "Próximo não lido", style: .default) { [weak self] _ in
+                self?.openNextUnreadChapter()
+            })
         }
         if displayMode == .pages {
             if traitCollection.userInterfaceIdiom == .pad {
@@ -1534,8 +1537,71 @@ final class ReaderViewController: UIViewController,
     }
 
     @objc private func nextChapterTapped() {
-        if let chapter = adjacentChapter(forward: true) {
-            changeChapter(to: chapter)
+        guard let next = adjacentChapter(forward: true) else { return }
+        let visiblePage = currentPageIndex()
+        let onLastPage = pageRange(forItem: item(forPage: visiblePage)).upperBound == pages.count
+        guard onLastPage else {
+            changeChapter(to: next)
+            return
+        }
+
+        let sheet = UIAlertController(title: "Avançar capítulo", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "Próximo não lido", style: .default) { [weak self] _ in
+            self?.openNextUnreadChapter()
+        })
+        sheet.addAction(UIAlertAction(title: "Próximo capítulo", style: .default) { [weak self] _ in
+            self?.changeChapter(to: next)
+        })
+        sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = nextChapterButton
+        sheet.popoverPresentationController?.sourceRect = nextChapterButton.bounds
+        present(sheet, animated: true)
+    }
+
+    private func openNextUnreadChapter() {
+        guard !findingNextUnread, !isChangingChapter, pageResolver != nil else { return }
+        guard let repository = progressRepository else {
+            presentReaderError(ReaderError.readingProgressUnavailable)
+            return
+        }
+        findingNextUnread = true
+        persistProgress(index: currentPageIndex())
+        let originID = chapter.id
+        let sourceID = self.sourceID
+        let mangaID = manga.id
+        let chapters = chaptersInReadingOrder
+        let group = chapterGroup
+
+        Self.progressQueue.async { [weak self] in
+            let next = Result {
+                let states = try repository.chapterStates(sourceID: sourceID, sourceMangaID: mangaID)
+                let readIDs = Set(states.values.lazy.filter { $0.isRead }.map { $0.sourceChapterID })
+                return ChapterReadingOrder.nextUnread(
+                    after: originID, in: chapters, readIDs: readIDs, group: group
+                )
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.findingNextUnread = false
+                guard self.chapter.id == originID, !self.isChangingChapter,
+                      self.navigationController?.topViewController === self else { return }
+                switch next {
+                case .success(let chapter?):
+                    self.changeChapter(to: chapter)
+                case .success(nil):
+                    let alert = UIAlertController(
+                        title: "Tudo em dia",
+                        message: group?.onlyPreferred == true
+                            ? "Nenhum próximo capítulo não lido do grupo preferido."
+                            : "Nenhum próximo capítulo não lido nesta lista.",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "OK", style: .default))
+                    self.present(alert, animated: true)
+                case .failure(let error):
+                    self.presentReaderError(error)
+                }
+            }
         }
     }
 

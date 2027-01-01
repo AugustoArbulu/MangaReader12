@@ -169,6 +169,7 @@ final class BackupManager {
         "reader.preloadNextChapter",
         "reader.mangaModes.v1",
         ReaderPreferences.workPreferencesKey,
+        ReadingOrganizationStore.preferencesKey,
         ReaderPreferences.lightModeKey,
         ReaderPreferences.imageCacheLimitKey,
         "reader.webtoonPositions.v1",
