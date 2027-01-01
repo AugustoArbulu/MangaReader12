@@ -28,7 +28,7 @@ final class BackupViewController: UITableViewController, UIDocumentPickerDelegat
         _ tableView: UITableView,
         numberOfRowsInSection section: Int
     ) -> Int {
-        return section == 0 ? 2 : 1
+        return section == 0 ? 3 : 1
     }
 
     override func tableView(
@@ -51,9 +51,12 @@ final class BackupViewController: UITableViewController, UIDocumentPickerDelegat
             if indexPath.row == 0 {
                 cell.textLabel?.text = "Criar backup"
                 cell.detailTextLabel?.text = "Biblioteca, capítulos, histórico, obras fixadas, categorias e ajustes."
-            } else {
+            } else if indexPath.row == 1 {
                 cell.textLabel?.text = "Restaurar backup"
                 cell.detailTextLabel?.text = "Restaura biblioteca e ajustes; remove capítulos baixados offline."
+            } else {
+                cell.textLabel?.text = "Importar biblioteca do Mihon"
+                cell.detailTextLabel?.text = "Escolha um backup .tachibk e confira as correspondências."
             }
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
@@ -78,8 +81,10 @@ final class BackupViewController: UITableViewController, UIDocumentPickerDelegat
 
         if indexPath.row == 0 {
             createBackup()
-        } else {
+        } else if indexPath.row == 1 {
             chooseBackup()
+        } else {
+            navigationController?.pushViewController(MihonImportViewController(style: .plain), animated: true)
         }
     }
 

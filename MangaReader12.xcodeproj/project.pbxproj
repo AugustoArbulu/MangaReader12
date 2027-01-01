@@ -75,6 +75,10 @@
 		A10000000000000000000032 /* WebReaderGitHubReleaseParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000032 /* WebReaderGitHubReleaseParser.swift */; };
 		A10000000000000000000033 /* WebReaderAppinstSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000033 /* WebReaderAppinstSocket.swift */; };
 		A10000000000000000000034 /* WebReaderChimeraSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000034 /* WebReaderChimeraSelfTest.swift */; };
+		A17900000000000000000001 /* MihonBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000001 /* MihonBackup.swift */; };
+		A17900000000000000000002 /* OPDSCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000002 /* OPDSCatalog.swift */; };
+		A17900000000000000000003 /* MihonImportViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000003 /* MihonImportViewController.swift */; };
+		A17900000000000000000004 /* OPDSCatalogViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000004 /* OPDSCatalogViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -148,6 +152,10 @@
 		A20000000000000000000032 /* WebReaderGitHubReleaseParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderGitHubReleaseParser.swift; sourceTree = "<group>"; };
 		A20000000000000000000033 /* WebReaderAppinstSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderAppinstSocket.swift; sourceTree = "<group>"; };
 		A20000000000000000000034 /* WebReaderChimeraSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebReaderChimeraSelfTest.swift; sourceTree = "<group>"; };
+		A27900000000000000000001 /* MihonBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MihonBackup.swift; sourceTree = "<group>"; };
+		A27900000000000000000002 /* OPDSCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSCatalog.swift; sourceTree = "<group>"; };
+		A27900000000000000000003 /* MihonImportViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MihonImportViewController.swift; sourceTree = "<group>"; };
+		A27900000000000000000004 /* OPDSCatalogViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSCatalogViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -208,6 +216,8 @@
 				A2000000000000000000001E /* BackupManager.swift */,
 				A20000000000000000000022 /* StorageManager.swift */,
 				A20000000000000000000025 /* SafeCBZArchive.swift */,
+				A27900000000000000000002 /* OPDSCatalog.swift */,
+				A27900000000000000000001 /* MihonBackup.swift */,
 				A2000000000000000000002A /* WebReaderUpdateManifestVerifier.swift */,
 				A2000000000000000000002B /* WebReaderUpdateChecker.swift */,
 				A2000000000000000000002C /* WebReaderStrictJSON.swift */,
@@ -282,6 +292,8 @@
 				A20000000000000000000018 /* UpdatesViewController.swift */,
 				A20000000000000000000019 /* CategoryViewControllers.swift */,
 				A2000000000000000000001A /* ReaderPreferences.swift */,
+				A27900000000000000000004 /* OPDSCatalogViewController.swift */,
+				A27900000000000000000003 /* MihonImportViewController.swift */,
 				A2000000000000000000001B /* DownloadsViewController.swift */,
 				A2000000000000000000001C /* ReaderSettingsViewController.swift */,
 				A2000000000000000000001D /* MangaArtwork.swift */,
@@ -431,6 +443,10 @@
 				A10000000000000000000022 /* DataStorageViewController.swift in Sources */,
 				A10000000000000000000023 /* BackgroundLibraryUpdateManager.swift in Sources */,
 				A10000000000000000000024 /* SafeCBZArchive.swift in Sources */,
+				A17900000000000000000004 /* OPDSCatalogViewController.swift in Sources */,
+				A17900000000000000000003 /* MihonImportViewController.swift in Sources */,
+				A17900000000000000000002 /* OPDSCatalog.swift in Sources */,
+				A17900000000000000000001 /* MihonBackup.swift in Sources */,
 				A10000000000000000000025 /* LocalComicsViewController.swift in Sources */,
 				A10000000000000000000026 /* ComixBrowserProbeViewController.swift in Sources */,
 				A1000000000000000000002A /* WebReaderUpdateManifestVerifier.swift in Sources */,
@@ -507,7 +523,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 78;
+				CURRENT_PROJECT_VERSION = 79;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -520,6 +536,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lwebp",
+					"-lz",
 				);
 				SWIFT_OBJC_BRIDGING_HEADER = "MangaReader12/Networking/MR12WebPBridge.h";
 				GENERATE_INFOPLIST_FILE = NO;
@@ -543,7 +560,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 78;
+				CURRENT_PROJECT_VERSION = 79;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -556,6 +573,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lwebp",
+					"-lz",
 				);
 				SWIFT_OBJC_BRIDGING_HEADER = "MangaReader12/Networking/MR12WebPBridge.h";
 				GENERATE_INFOPLIST_FILE = NO;

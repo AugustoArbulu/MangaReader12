@@ -54,17 +54,18 @@ final class ReaderImageLoader {
     init(
         manifest: SourceManifest,
         fileManager: FileManager = .default,
-        lightMode: Bool = ReaderPreferences.shared.lightMode
+        lightMode: Bool = ReaderPreferences.shared.lightMode,
+        originPolicy: HTTPPolicy? = nil
     ) {
         self.fileManager = fileManager
         self.maxConcurrentTransfers = lightMode ? 1 : 3
         self.client = HTTPClient(
-            policy: HTTPPolicy(
+            policy: originPolicy ?? HTTPPolicy(
                 allowedDomains: manifest.domains,
                 timeout: 25,
                 maxRedirects: 5,
                 maxResponseBytes: 20 * 1024 * 1024
-            )
+            ), cookieStorage: originPolicy == nil ? .shared : nil
         )
 
         // Count-only caching allows 18 tall webtoon strips to exhaust RAM.
@@ -344,7 +345,9 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     private let imageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .whiteLarge)
     private let errorLabel = UILabel()
-    private var representedURL: String?
+    private let retryButton = UIButton(type: .system)
+    private var retry: (() -> Void)?
+    private var loadToken: UUID?
     private var scaleMode: ReaderScaleMode = .fitScreen
     private var isWebtoon = false
     private var webtoonWidthFraction: CGFloat = 1
@@ -378,6 +381,10 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         errorLabel.numberOfLines = 0
         errorLabel.isHidden = true
         contentView.addSubview(errorLabel)
+        retryButton.setTitle("Tentar novamente", for: .normal)
+        retryButton.isHidden = true
+        retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
+        contentView.addSubview(retryButton)
     }
 
     required init?(coder: NSCoder) {
@@ -386,7 +393,10 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        representedURL = nil
+        loadToken = nil
+        retry = nil
+        retryButton.isHidden = true
+        spinner.stopAnimating()
         imageView.image = nil
         originalImage = nil
         isWebtoon = false
@@ -411,7 +421,12 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
             x: contentView.bounds.midX,
             y: contentView.bounds.midY
         )
-        errorLabel.frame = contentView.bounds.insetBy(dx: 24, dy: 24)
+        errorLabel.frame = contentView.bounds.insetBy(dx: 12, dy: 0)
+            .offsetBy(dx: 0, dy: -22)
+        retryButton.frame = CGRect(
+            x: 0, y: contentView.bounds.midY + 8,
+            width: contentView.bounds.width, height: 44
+        )
     }
 
     func configure(
@@ -426,7 +441,8 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         foregroundColor: UIColor,
         imageLoaded: @escaping (UIImage) -> Void
     ) {
-        representedURL = page.imageUrl
+        let token = UUID()
+        loadToken = token
         self.scaleMode = scaleMode
         self.isWebtoon = webtoonMode
         self.webtoonWidthFraction = min(1, max(0.60, webtoonWidthFraction))
@@ -444,12 +460,31 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
         imageView.backgroundColor = backgroundColor
         errorLabel.textColor = foregroundColor
         spinner.color = foregroundColor
-        spinner.startAnimating()
+        retryButton.tintColor = foregroundColor
+        retry = { [weak self, weak loader] in
+            guard let self = self, let loader = loader, self.loadToken == token else { return }
+            self.requestImage(page, using: loader, token: token, imageLoaded: imageLoaded)
+        }
+        retryTapped()
+    }
 
+    @objc private func retryTapped() {
+        retry?()
+    }
+
+    private func requestImage(
+        _ page: Page,
+        using loader: ReaderImageLoader,
+        token: UUID,
+        imageLoaded: @escaping (UIImage) -> Void
+    ) {
+        retryButton.isHidden = true
+        errorLabel.isHidden = true
+        spinner.startAnimating()
         loader.load(page: page) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self,
-                      self.representedURL == page.imageUrl else {
+                      self.loadToken == token else {
                     return
                 }
 
@@ -465,6 +500,7 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
                 case .failure(let error):
                     self.errorLabel.text = error.localizedDescription
                     self.errorLabel.isHidden = false
+                    self.retryButton.isHidden = false
                 }
             }
         }
@@ -595,6 +631,40 @@ final class ReaderPageCell: UICollectionViewCell, UIScrollViewDelegate {
     }
 }
 
+private final class ReaderSpreadCell: UICollectionViewCell {
+    static let reuseIdentifier = "ReaderSpreadCell"
+    let first = ReaderPageCell(frame: .zero)
+    let second = ReaderPageCell(frame: .zero)
+    var rightToLeft = false
+    var paired = false {
+        didSet { second.isHidden = !paired }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addSubview(first)
+        contentView.addSubview(second)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        first.prepareForReuse()
+        second.prepareForReuse()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let width = paired ? bounds.width / 2 : bounds.width
+        first.frame = CGRect(x: paired && rightToLeft ? width : 0, y: 0,
+                             width: width, height: bounds.height)
+        second.frame = CGRect(x: rightToLeft ? 0 : width, y: 0,
+                              width: width, height: bounds.height)
+    }
+}
+
 final class ReaderViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegateFlowLayout,
@@ -640,6 +710,8 @@ final class ReaderViewController: UIViewController,
     private var displayMode: ReaderDisplayMode = ReaderPreferences.shared.displayMode
     private var pageDirection: ReaderPageDirection
     private var aspectRatios: [Int: CGFloat] = [:]
+    private var spreadRows: [Range<Int>]?
+    private var spreadRefreshScheduled = false
     private var lastPersistedIndex = -1
     private var lastPersistedFraction: CGFloat?
     private var lastPersistedEnd: Bool?
@@ -666,6 +738,7 @@ final class ReaderViewController: UIViewController,
         pages: [Page],
         manifest: SourceManifest,
         chapters: [Chapter] = [],
+        originPolicy: HTTPPolicy? = nil,
         resolvePages: ((Chapter, @escaping (Result<[Page], Error>) -> Void) -> Void)? = nil
     ) {
         self.sourceID = sourceID
@@ -695,7 +768,9 @@ final class ReaderViewController: UIViewController,
             self.chaptersInReadingOrder = Array(chapters.reversed())
         }
         self.pageResolver = resolvePages
-        self.imageLoader = ReaderImageLoader(manifest: manifest, lightMode: settings.lightMode)
+        self.imageLoader = ReaderImageLoader(
+            manifest: manifest, lightMode: settings.lightMode, originPolicy: originPolicy
+        )
         self.progressRepository = try? ReadingProgressRepository.defaultRepository()
         self.originalBrightness = UIScreen.main.brightness
         self.originalIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
@@ -733,6 +808,9 @@ final class ReaderViewController: UIViewController,
         collectionView.register(
             ReaderPageCell.self,
             forCellWithReuseIdentifier: ReaderPageCell.reuseIdentifier
+        )
+        collectionView.register(
+            ReaderSpreadCell.self, forCellWithReuseIdentifier: ReaderSpreadCell.reuseIdentifier
         )
         view.addSubview(collectionView)
 
@@ -853,6 +931,9 @@ final class ReaderViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if !didRestoreInitialPage, rebuildSpreads(for: view.bounds.size) {
+            collectionView.reloadData()
+        }
         if displayMode == .webtoon {
             let fraction = effectiveWebtoonWidthFraction()
             if abs(fraction - lastAppliedWebtoonFraction) > 0.001 {
@@ -868,13 +949,22 @@ final class ReaderViewController: UIViewController,
     override func viewWillTransition(
         to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
     ) {
-        let anchor = displayMode == .webtoon ? captureWebtoonPosition() : nil
+        let page = currentPageIndex()
+        let anchor = captureWebtoonPosition()
         super.viewWillTransition(to: size, with: coordinator)
-        guard let readingAnchor = anchor else { return }
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            self?.layout.invalidateLayout()
-            self?.collectionView.layoutIfNeeded()
-            self?.restoreWebtoonPosition(readingAnchor)
+            guard let self = self else { return }
+            if self.rebuildSpreads(for: size) {
+                self.collectionView.reloadData()
+            }
+            self.layout.invalidateLayout()
+            if let anchor = anchor {
+                self.collectionView.layoutIfNeeded()
+                self.restoreWebtoonPosition(anchor)
+            } else {
+                self.scrollToPage(page)
+            }
+            self.updatePagePrompt()
         }
     }
 
@@ -891,7 +981,7 @@ final class ReaderViewController: UIViewController,
 
         collectionView.layoutIfNeeded()
         collectionView.scrollToItem(
-            at: IndexPath(item: index, section: 0),
+            at: IndexPath(item: item(forPage: index), section: 0),
             at: displayMode == .pages ? .centeredHorizontally : .top,
             animated: false
         )
@@ -976,13 +1066,15 @@ final class ReaderViewController: UIViewController,
         }
 
         let index = currentPageIndex()
-        guard let cell = collectionView.cellForItem(
-            at: IndexPath(item: index, section: 0)
-        ) as? ReaderPageCell else {
-            return
+        let item = collectionView.cellForItem(at: IndexPath(item: item(forPage: index), section: 0))
+        let cell: ReaderPageCell?
+        if let spread = item as? ReaderSpreadCell {
+            let point = gesture.location(in: spread.contentView)
+            cell = spread.paired && spread.second.frame.contains(point) ? spread.second : spread.first
+        } else {
+            cell = item as? ReaderPageCell
         }
-
-        cell.toggleZoom(at: gesture.location(in: cell.contentView))
+        if let cell = cell { cell.toggleZoom(at: gesture.location(in: cell.contentView)) }
     }
 
     @objc private func handleReaderTap(_ gesture: UITapGestureRecognizer) {
@@ -1014,12 +1106,12 @@ final class ReaderViewController: UIViewController,
         guard displayMode == .pages, !pages.isEmpty else { return }
 
         let current = currentPageIndex()
-        let target = current + (forward ? 1 : -1)
-
-        guard target >= 0, target < pages.count else { return }
+        let targetItem = item(forPage: current) + (forward ? 1 : -1)
+        guard (0..<(spreadRows?.count ?? pages.count)).contains(targetItem) else { return }
+        let target = pageRange(forItem: targetItem).lowerBound
 
         collectionView.scrollToItem(
-            at: IndexPath(item: target, section: 0),
+            at: IndexPath(item: targetItem, section: 0),
             at: .centeredHorizontally,
             animated: true
         )
@@ -1042,7 +1134,7 @@ final class ReaderViewController: UIViewController,
 
     @objc private func optionsTapped() {
         let sheet = UIAlertController(
-            title: "Leitor", message: "Largura, direção e escala são salvas por obra.",
+            title: "Leitor", message: nil,
             preferredStyle: .actionSheet
         )
         if let previous = adjacentChapter(forward: false) {
@@ -1058,6 +1150,17 @@ final class ReaderViewController: UIViewController,
             ) { [weak self] _ in self?.changeChapter(to: next) })
         }
         if displayMode == .pages {
+            if traitCollection.userInterfaceIdiom == .pad {
+                let enabled = workSettings?.twoPageLandscape == 1
+                sheet.addAction(UIAlertAction(
+                    title: enabled ? "Usar uma página" : "Duas páginas na horizontal",
+                    style: .default
+                ) { [weak self] _ in
+                    guard let self = self else { return }
+                    self.saveWorkSetting(\.twoPageLandscape, value: enabled ? 0 : 1)
+                    self.refreshSpreads()
+                })
+            }
             sheet.addAction(UIAlertAction(
                 title: "Comparar escalas: \(scaleMode.title)",
                 style: .default
@@ -1189,8 +1292,12 @@ final class ReaderViewController: UIViewController,
 
         // The current page stays visible throughout comparison, without a
         // collection reload, progress mutation, or new source request.
-        for case let cell as ReaderPageCell in collectionView.visibleCells {
-            cell.setScaleMode(selected)
+        for cell in collectionView.visibleCells {
+            if let page = cell as? ReaderPageCell { page.setScaleMode(selected) }
+            if let spread = cell as? ReaderSpreadCell {
+                spread.first.setScaleMode(selected)
+                spread.second.setScaleMode(selected)
+            }
         }
     }
 
@@ -1245,6 +1352,7 @@ final class ReaderViewController: UIViewController,
         pages = newPages
         title = newChapter.name
         aspectRatios.removeAll()
+        rebuildSpreads(for: view.bounds.size)
         lastPersistedIndex = -1
         lastPersistedFraction = nil
         lastPersistedEnd = nil
@@ -1264,7 +1372,7 @@ final class ReaderViewController: UIViewController,
             guard let self = self else { return }
             self.collectionView.layoutIfNeeded()
             self.collectionView.scrollToItem(
-                at: IndexPath(item: index, section: 0),
+                at: IndexPath(item: self.item(forPage: index), section: 0),
                 at: self.displayMode == .pages ? .centeredHorizontally : .top,
                 animated: false
             )
@@ -1407,7 +1515,7 @@ final class ReaderViewController: UIViewController,
         let index = min(max(0, Int(pageNavigationSlider.value.rounded())), pages.count - 1)
         collectionView.layoutIfNeeded()
         collectionView.scrollToItem(
-            at: IndexPath(item: index, section: 0),
+            at: IndexPath(item: item(forPage: index), section: 0),
             at: displayMode == .pages ? .centeredHorizontally : .top,
             animated: false
         )
@@ -1505,6 +1613,7 @@ final class ReaderViewController: UIViewController,
         displayMode = ReaderDisplayMode(rawValue: modeControl.selectedSegmentIndex) ?? .pages
         ReaderPreferences.shared.setDisplayMode(displayMode, sourceID: sourceID, mangaID: manga.id)
         lastAppliedWebtoonFraction = -1
+        rebuildSpreads(for: view.bounds.size)
 
         layout.scrollDirection = displayMode == .pages ? .horizontal : .vertical
         layout.minimumLineSpacing = displayMode == .webtoon && preferences.webtoonGapEnabled ? 8 : 0
@@ -1520,7 +1629,7 @@ final class ReaderViewController: UIViewController,
             }
 
             self.collectionView.scrollToItem(
-                at: IndexPath(item: current, section: 0),
+                at: IndexPath(item: self.item(forPage: current), section: 0),
                 at: self.displayMode == .pages ? .centeredHorizontally : .top,
                 animated: false
             )
@@ -1548,6 +1657,7 @@ final class ReaderViewController: UIViewController,
         workSettings = nil
         preferences.setWorkPreferences(nil, sourceID: sourceID, mangaID: manga.id)
         applyScaleMode(preferences.scaleMode)
+        refreshSpreads()
         changePageDirection(to: preferences.pageDirection)
         if displayMode == .webtoon {
             changeWebtoonWidth(to: preferences.webtoonWidth)
@@ -1575,7 +1685,7 @@ final class ReaderViewController: UIViewController,
             }
 
             self.collectionView.scrollToItem(
-                at: IndexPath(item: current, section: 0),
+                at: IndexPath(item: self.item(forPage: current), section: 0),
                 at: .centeredHorizontally,
                 animated: false
             )
@@ -1625,72 +1735,129 @@ final class ReaderViewController: UIViewController,
         }
     }
 
+    @discardableResult
+    private func rebuildSpreads(for size: CGSize) -> Bool {
+        let updated: [Range<Int>]?
+        if displayMode == .pages, workSettings?.twoPageLandscape == 1,
+           traitCollection.userInterfaceIdiom == .pad, size.width > size.height {
+            updated = ReaderPageSpreads.make(count: pages.count, aspectRatios: aspectRatios)
+        } else {
+            updated = nil
+        }
+        guard updated != spreadRows else { return false }
+        spreadRows = updated
+        return true
+    }
+
+    private func scrollToPage(_ page: Int) {
+        guard pages.indices.contains(page) else { return }
+        collectionView.layoutIfNeeded()
+        collectionView.scrollToItem(
+            at: IndexPath(item: item(forPage: page), section: 0),
+            at: displayMode == .pages ? .centeredHorizontally : .top,
+            animated: false
+        )
+    }
+
+    private func refreshSpreads() {
+        let page = currentPageIndex()
+        guard rebuildSpreads(for: view.bounds.size) else { return }
+        collectionView.reloadData()
+        layout.invalidateLayout()
+        scrollToPage(page)
+        updatePagePrompt()
+    }
+
+    private func pageRange(forItem item: Int) -> Range<Int> {
+        if let rows = spreadRows, rows.indices.contains(item) { return rows[item] }
+        return item..<(item + 1)
+    }
+
+    private func item(forPage page: Int) -> Int {
+        return spreadRows?.firstIndex { $0.contains(page) } ?? page
+    }
+
     func collectionView(
         _ collectionView: UICollectionView,
         numberOfItemsInSection section: Int
     ) -> Int {
-        return pages.count
+        return spreadRows?.count ?? pages.count
     }
 
     func collectionView(
         _ collectionView: UICollectionView,
         cellForItemAt indexPath: IndexPath
     ) -> UICollectionViewCell {
-        guard let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: ReaderPageCell.reuseIdentifier,
-            for: indexPath
-        ) as? ReaderPageCell else {
-            return UICollectionViewCell()
+        let range = pageRange(forItem: indexPath.item)
+        if spreadRows != nil,
+           let spread = collectionView.dequeueReusableCell(
+               withReuseIdentifier: ReaderSpreadCell.reuseIdentifier, for: indexPath
+           ) as? ReaderSpreadCell {
+            spread.paired = range.count == 2
+            spread.rightToLeft = pageDirection == .rightToLeft
+            spread.setNeedsLayout()
+            configurePage(spread.first, index: range.lowerBound)
+            if spread.paired { configurePage(spread.second, index: range.lowerBound + 1) }
+            return spread
         }
+        guard let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ReaderPageCell.reuseIdentifier, for: indexPath
+        ) as? ReaderPageCell else { return UICollectionViewCell() }
+        configurePage(cell, index: range.lowerBound)
+        return cell
+    }
 
-        let page = pages[indexPath.item]
+    private func configurePage(_ cell: ReaderPageCell, index: Int) {
+        let page = pages[index]
         let renderedChapterID = chapter.id
         cell.configure(
-            page: page,
-            loader: imageLoader,
+            page: page, loader: imageLoader,
             zoomEnabled: displayMode == .pages,
             scaleMode: displayMode == .webtoon ? .fitWidth : scaleMode,
             webtoonMode: displayMode == .webtoon,
             webtoonWidthFraction: effectiveWebtoonWidthFraction(),
             trimMargins: displayMode == .pages && preferences.trimMargins,
-            backgroundColor: readerBackgroundColor(),
-            foregroundColor: readerForegroundColor()
+            backgroundColor: readerBackgroundColor(), foregroundColor: readerForegroundColor()
         ) { [weak self] image in
-            guard let self = self,
-                  renderedChapterID == self.chapter.id,
-                  self.pages.indices.contains(indexPath.item),
-                  self.pages[indexPath.item].imageUrl == page.imageUrl,
-                  image.size.width > 0 else {
-                return
-            }
-
-            // Match the rendered image height, even for very tall strips.
-            // A shorter cell clips the part below its non-scrolling viewport.
+            guard let self = self, renderedChapterID == self.chapter.id,
+                  self.pages.indices.contains(index), self.pages[index].imageUrl == page.imageUrl,
+                  image.size.width > 0 else { return }
             let ratio = image.size.height / image.size.width
             guard ratio.isFinite, ratio > 0 else { return }
-            if self.aspectRatios[indexPath.item] != ratio {
-                self.aspectRatios[indexPath.item] = ratio
-
+            if self.aspectRatios[index] != ratio {
+                self.aspectRatios[index] = ratio
                 if self.displayMode == .webtoon {
                     self.layout.invalidateLayout()
+                } else if self.spreadRows != nil, ratio < 0.90, !self.spreadRefreshScheduled {
+                    self.spreadRefreshScheduled = true
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self else { return }
+                        self.spreadRefreshScheduled = false
+                        self.refreshSpreads()
+                    }
                 }
             }
-            if let anchor = self.pendingWebtoonAnchor, anchor.index == indexPath.item {
+            if self.spreadRows != nil, !self.spreadRefreshScheduled,
+               self.pageRange(forItem: self.item(forPage: index)).contains(self.currentPageIndex()),
+               index >= self.pages.count - 2 {
+                self.persistProgress(index: self.currentPageIndex())
+            }
+            if let anchor = self.pendingWebtoonAnchor, anchor.index == index {
                 self.pendingWebtoonAnchor = nil
                 self.collectionView.layoutIfNeeded()
                 self.restoreWebtoonPosition(anchor)
             }
         }
-
-        return cell
     }
 
     func collectionView(
         _ collectionView: UICollectionView,
         prefetchItemsAt indexPaths: [IndexPath]
     ) {
-        for indexPath in indexPaths where indexPath.item < pages.count {
-            imageLoader.prefetch(page: pages[indexPath.item])
+        for path in indexPaths {
+            for index in pageRange(forItem: path.item) where pages.indices.contains(index) {
+                imageLoader.prefetch(page: pages[index])
+            }
         }
     }
 
@@ -1699,8 +1866,9 @@ final class ReaderViewController: UIViewController,
         willDisplay cell: UICollectionViewCell,
         forItemAt indexPath: IndexPath
     ) {
-        if indexPath.item >= pages.count - 2 {
-            prefetchUpcomingChapterIfNeeded(for: indexPath.item)
+        let page = pageRange(forItem: indexPath.item).upperBound - 1
+        if page >= pages.count - 2 {
+            prefetchUpcomingChapterIfNeeded(for: page)
         }
     }
 
@@ -1755,7 +1923,8 @@ final class ReaderViewController: UIViewController,
             )
 
             if let indexPath = collectionView.indexPathForItem(at: center) {
-                return indexPath.item
+                let range = pageRange(forItem: indexPath.item)
+                return range.contains(lastPersistedIndex) ? lastPersistedIndex : range.lowerBound
             }
 
             return 0
@@ -1802,10 +1971,16 @@ final class ReaderViewController: UIViewController,
         let anchor = captureWebtoonPosition()
         let index = anchor?.index ?? index
         let fraction = anchor?.progress
-        let reachedEnd: Bool? = displayMode == .webtoon
-            ? aspectRatios[pages.count - 1] != nil &&
+        let reachedEnd: Bool?
+        if displayMode == .webtoon {
+            reachedEnd = aspectRatios[pages.count - 1] != nil &&
                 collectionView.contentOffset.y + collectionView.bounds.height >= collectionView.contentSize.height - 2
-            : nil
+        } else if spreadRows != nil {
+            let range = pageRange(forItem: item(forPage: index))
+            reachedEnd = range.upperBound == pages.count && range.allSatisfy { aspectRatios[$0] != nil }
+        } else {
+            reachedEnd = nil
+        }
         guard index >= 0, index < pages.count,
               index != lastPersistedIndex || fraction != lastPersistedFraction ||
                 reachedEnd != lastPersistedEnd else {

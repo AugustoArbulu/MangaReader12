@@ -103,7 +103,24 @@ enum ReaderImageCacheLimit: Int, CaseIterable {
     var bytes: Int { return rawValue * 1024 * 1024 }
 }
 
+enum ReaderPageSpreads {
+    static func make(count: Int, aspectRatios: [Int: CGFloat]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        var page = 0
+        while page < count {
+            let next = page + 1
+            let pair = page > 0 && next < count &&
+                (aspectRatios[page] ?? 1) >= 0.90 && (aspectRatios[next] ?? 1) >= 0.90
+            let end = page + (pair ? 2 : 1)
+            result.append(page..<end)
+            page = end
+        }
+        return result
+    }
+}
+
 struct ReaderWorkPreferences: Codable {
+    var twoPageLandscape: Int? = nil
     var pageDirection: Int? = nil
     var scaleMode: Int? = nil
     var webtoonWidth: Int? = nil

@@ -919,7 +919,8 @@ final class LibraryRepository {
         }
     }
 
-    func add(sourceID: String, manga: Manga, chapters: [Chapter]) throws {
+    func add(sourceID: String, manga: Manga, chapters: [Chapter],
+             mihonState: MihonLibraryState? = nil) throws {
         try database.openAndMigrate()
         let now = Date().timeIntervalSince1970
 
@@ -1064,11 +1065,77 @@ final class LibraryRepository {
                     }
                 }
 
+                if let mihonState = mihonState {
+                    try applyMihonState(mihonState, mangaID: mangaID, handle: handle)
+                }
                 try executeSQLite("COMMIT;", handle: handle)
             } catch {
                 try? executeSQLite("ROLLBACK;", handle: handle)
                 throw error
             }
+        }
+    }
+
+    private func applyMihonState(
+        _ state: MihonLibraryState, mangaID: Int64, handle: OpaquePointer
+    ) throws {
+        for category in state.categories.sorted() {
+            let insert = try prepareStatement(
+                """
+                INSERT OR IGNORE INTO categories (name, sort_order)
+                SELECT ?, COALESCE(MAX(sort_order), -1) + 1 FROM categories;
+                """, handle: handle
+            )
+            defer { sqlite3_finalize(insert) }
+            try bindText(category, index: 1, statement: insert)
+            guard sqlite3_step(insert) == SQLITE_DONE else { throw sqliteError(handle) }
+            let attach = try prepareStatement(
+                """
+                INSERT OR IGNORE INTO manga_categories (manga_id, category_id)
+                SELECT ?, internal_id FROM categories WHERE name = ?;
+                """, handle: handle
+            )
+            defer { sqlite3_finalize(attach) }
+            try bindText(category, index: 2, statement: attach)
+            guard sqlite3_bind_int64(attach, 1, mangaID) == SQLITE_OK,
+                  sqlite3_step(attach) == SQLITE_DONE else { throw sqliteError(handle) }
+        }
+
+        let update = try prepareStatement(
+            """
+            UPDATE chapters
+            SET is_read = MAX(is_read, ?), last_page_read = MAX(last_page_read, ?)
+            WHERE manga_id = ? AND source_chapter_id = ?;
+            """, handle: handle
+        )
+        defer { sqlite3_finalize(update) }
+        for (id, progress) in state.chapters {
+            sqlite3_reset(update)
+            try bindText(id, index: 4, statement: update)
+            guard sqlite3_bind_int(update, 1, progress.read ? 1 : 0) == SQLITE_OK,
+                  sqlite3_bind_int(update, 2, Int32(progress.page)) == SQLITE_OK,
+                  sqlite3_bind_int64(update, 3, mangaID) == SQLITE_OK,
+                  sqlite3_step(update) == SQLITE_DONE else { throw sqliteError(handle) }
+        }
+
+        let recents = state.chapters.compactMap { entry in entry.value.lastReadAt.map { (entry.key, $0) } }
+        if let recent = recents.max(by: { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 > $1.0) }) {
+            let history = try prepareStatement(
+                """
+                INSERT OR REPLACE INTO history (manga_id, chapter_id, last_read_at)
+                SELECT ?, internal_id, ? FROM chapters
+                WHERE manga_id = ? AND source_chapter_id = ?
+                AND NOT EXISTS (SELECT 1 FROM history WHERE manga_id = ? AND last_read_at >= ?);
+                """, handle: handle
+            )
+            defer { sqlite3_finalize(history) }
+            try bindText(recent.0, index: 4, statement: history)
+            guard sqlite3_bind_int64(history, 1, mangaID) == SQLITE_OK,
+                  sqlite3_bind_double(history, 2, recent.1) == SQLITE_OK,
+                  sqlite3_bind_int64(history, 3, mangaID) == SQLITE_OK,
+                  sqlite3_bind_int64(history, 5, mangaID) == SQLITE_OK,
+                  sqlite3_bind_double(history, 6, recent.1) == SQLITE_OK,
+                  sqlite3_step(history) == SQLITE_DONE else { throw sqliteError(handle) }
         }
     }
 

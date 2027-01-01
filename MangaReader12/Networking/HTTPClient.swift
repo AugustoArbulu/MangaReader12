@@ -10,6 +10,7 @@ struct HTTPPolicy {
     let maxResponseBytes: Int
     let userAgent: String
     let allowsInsecureHTTP: Bool
+    private let exactOrigin: URL?
 
     init(
         allowedDomains: [String],
@@ -17,7 +18,8 @@ struct HTTPPolicy {
         maxRedirects: Int = 5,
         maxResponseBytes: Int = 8 * 1024 * 1024,
         userAgent: String = "MangaReader12/0.1 (iOS 12+)",
-        allowsInsecureHTTP: Bool = false
+        allowsInsecureHTTP: Bool = false,
+        exactOrigin: URL? = nil
     ) {
         self.allowedDomains = allowedDomains.map { $0.lowercased() }
         self.timeout = max(1, min(timeout, 60))
@@ -25,6 +27,7 @@ struct HTTPPolicy {
         self.maxResponseBytes = max(1024, maxResponseBytes)
         self.userAgent = userAgent
         self.allowsInsecureHTTP = allowsInsecureHTTP
+        self.exactOrigin = exactOrigin
     }
 
     func validatedURL(_ rawValue: String) throws -> URL {
@@ -37,7 +40,7 @@ struct HTTPPolicy {
             throw HTTPClientError.blockedScheme(scheme)
         }
 
-        guard let host = url.host?.lowercased(), isHostAllowed(host) else {
+        guard let host = url.host?.lowercased(), isHostAllowed(host), matchesExactOrigin(url) else {
             throw HTTPClientError.domainNotAllowed(url.host ?? "")
         }
 
@@ -51,7 +54,17 @@ struct HTTPPolicy {
         }
 
         let schemeAllowed = scheme == "https" || (allowsInsecureHTTP && scheme == "http")
-        return schemeAllowed && isHostAllowed(host)
+        return schemeAllowed && isHostAllowed(host) && matchesExactOrigin(url)
+    }
+
+    private func matchesExactOrigin(_ url: URL) -> Bool {
+        guard let origin = exactOrigin else { return true }
+        let scheme = url.scheme?.lowercased()
+        let defaultPort = scheme == "https" ? 443 : 80
+        return scheme == origin.scheme?.lowercased() &&
+            url.host?.lowercased() == origin.host?.lowercased() &&
+            (url.port ?? defaultPort) == (origin.port ?? defaultPort) &&
+            url.user == nil && url.password == nil
     }
 
     private func isHostAllowed(_ host: String) -> Bool {
@@ -328,7 +341,7 @@ final class HTTPClient {
     private let sessionDelegate: HTTPClientSessionDelegate
     private let session: URLSession
 
-    init(policy: HTTPPolicy, cookieStorage: HTTPCookieStorage = .shared) {
+    init(policy: HTTPPolicy, cookieStorage: HTTPCookieStorage? = .shared) {
         self.policy = policy
         self.sessionDelegate = HTTPClientSessionDelegate(policy: policy)
 
@@ -336,7 +349,7 @@ final class HTTPClient {
         configuration.timeoutIntervalForRequest = policy.timeout
         configuration.timeoutIntervalForResource = policy.timeout + 10
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpShouldSetCookies = true
+        configuration.httpShouldSetCookies = cookieStorage != nil
         configuration.httpCookieStorage = cookieStorage
         configuration.httpAdditionalHeaders = ["User-Agent": policy.userAgent]
 

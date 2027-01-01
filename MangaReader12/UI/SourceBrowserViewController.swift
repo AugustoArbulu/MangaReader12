@@ -542,7 +542,10 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
                 "search",
                 arguments: [
                     query ?? "", page,
-                    remoteFilters.arguments(fallbackSort: fallbackSort, browseCategory: category?.id)
+                    remoteFilters.arguments(
+                        fallbackSort: fallbackSort, browseCategory: category?.id,
+                        sourceID: sourceRecord.manifest.id
+                    )
                 ] as [Any],
                 as: SourcePagedMangaResult.self,
                 completion: completion
@@ -771,9 +774,8 @@ private struct SourceRemoteFilterSelection: Codable, Equatable {
         return cleaned
     }
 
-    func arguments(fallbackSort: String, browseCategory: String?) -> [String: Any] {
-        return [
-            "browseCategory": browseCategory ?? "",
+    func arguments(fallbackSort: String, browseCategory: String?, sourceID: String) -> [String: Any] {
+        var payload: [String: Any] = [
             "includedTags": includedTags,
             "excludedTags": excludedTags,
             "types": types,
@@ -781,6 +783,12 @@ private struct SourceRemoteFilterSelection: Codable, Equatable {
             "sort": sort ?? fallbackSort,
             "order": order ?? "Descending"
         ]
+        // Their browse sections are expressed by sort. The adapters reject
+        // undeclared keys, including an empty browseCategory.
+        if !["kei.asurascans.en", "kei.weebcentral.en"].contains(sourceID) {
+            payload["browseCategory"] = browseCategory ?? ""
+        }
+        return payload
     }
 }
 

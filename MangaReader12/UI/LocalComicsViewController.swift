@@ -174,10 +174,10 @@ final class LocalComicsViewController:
         tableView.tableFooterView = UIView()
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 76
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "Importar", style: .plain,
-            target: self, action: #selector(importTapped)
-        )
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(title: "Importar", style: .plain, target: self, action: #selector(importTapped)),
+            UIBarButtonItem(title: "Komga", style: .plain, target: self, action: #selector(connectKomga))
+        ]
         let header = UIView(frame: CGRect(
             x: 0, y: 0, width: max(1, tableView.bounds.width), height: 70
         ))
@@ -218,6 +218,10 @@ final class LocalComicsViewController:
         label.numberOfLines = 0
         label.textColor = ThemeManager.shared.palette.secondaryText
         return label
+    }
+
+    @objc private func connectKomga() {
+        OPDSCatalogViewController.configure(from: self)
     }
 
     @objc private func importTapped() {

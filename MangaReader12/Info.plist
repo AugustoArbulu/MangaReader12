@@ -25,6 +25,13 @@
     <true/>
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>O WebReader acessa o catálogo Komga que você configurar na rede local.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>fetch</string>
