@@ -1,4 +1,5 @@
 import UIKit
+import SafariServices
 import WebKit
 
 final class MainTabBarController: UITabBarController {
@@ -97,6 +98,18 @@ final class PlaceholderViewController: UIViewController {
 }
 
 final class ExploreViewController: UITableViewController {
+    private enum Section: Int, CaseIterable {
+        case repositories
+        case installedSources
+        case webReading
+    }
+
+    private let webReadingSites: [(name: String, url: URL)] = [
+        ("MangaDot", URL(string: "https://mangadot.net/")!),
+        ("Toonkotsu", URL(string: "https://toonkotsu.com/")!),
+        ("Kagane", URL(string: "https://kagane.moe/")!)
+    ]
+
     private var manager: SourceLifecycleManager?
     private var repositories: [RepositoryRecord] = []
     private var sources: [InstalledSourceRecord] = []
@@ -241,34 +254,48 @@ final class ExploreViewController: UITableViewController {
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return startupError == nil ? 2 : 1
+        return Section.allCases.count
     }
 
     override func tableView(
         _ tableView: UITableView,
         numberOfRowsInSection section: Int
     ) -> Int {
-        if startupError != nil {
-            return 1
+        switch Section(rawValue: section) {
+        case .repositories: return startupError == nil ? repositories.count : 1
+        case .installedSources: return startupError == nil ? sources.count : 0
+        case .webReading: return webReadingSites.count
+        case nil: return 0
         }
-
-        return section == 0 ? repositories.count : sources.count
     }
 
     override func tableView(
         _ tableView: UITableView,
         titleForHeaderInSection section: Int
     ) -> String? {
-        if startupError != nil {
-            return "Erro"
+        switch Section(rawValue: section) {
+        case .repositories: return startupError == nil ? "Repositórios" : "Erro"
+        case .installedSources: return startupError == nil ? "Sources instaladas" : nil
+        case .webReading: return "Leitura pelo site"
+        case nil: return nil
         }
-        return section == 0 ? "Repositórios" : "Sources instaladas"
     }
 
     override func tableView(
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
+        if indexPath.section == Section.webReading.rawValue {
+            let site = webReadingSites[indexPath.row]
+            let cell = tableView.dequeueReusableCell(withIdentifier: "WebReadingSite")
+                ?? UITableViewCell(style: .subtitle, reuseIdentifier: "WebReadingSite")
+            ThemeManager.shared.style(cell: cell)
+            cell.textLabel?.text = site.name
+            cell.detailTextLabel?.text = site.url.host
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        }
+
         if let error = startupError {
             let cell = tableView.dequeueReusableCell(withIdentifier: "ExploreError")
                 ?? UITableViewCell(style: .subtitle, reuseIdentifier: "ExploreError")
@@ -280,7 +307,7 @@ final class ExploreViewController: UITableViewController {
             return cell
         }
 
-        if indexPath.section == 0 {
+        if indexPath.section == Section.repositories.rawValue {
             let cell = tableView.dequeueReusableCell(withIdentifier: "RepositoryCell")
                 ?? UITableViewCell(style: .subtitle, reuseIdentifier: "RepositoryCell")
             ThemeManager.shared.style(cell: cell)
@@ -317,9 +344,16 @@ final class ExploreViewController: UITableViewController {
     ) {
         tableView.deselectRow(at: indexPath, animated: true)
 
+        if indexPath.section == Section.webReading.rawValue {
+            let browser = SFSafariViewController(url: webReadingSites[indexPath.row].url)
+            browser.dismissButtonStyle = .done
+            present(browser, animated: true)
+            return
+        }
+
         guard startupError == nil, let manager = manager else { return }
 
-        if indexPath.section == 0 {
+        if indexPath.section == Section.repositories.rawValue {
             let repository = repositories[indexPath.row]
             navigationController?.pushViewController(
                 RepositoryCatalogViewController(
