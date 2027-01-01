@@ -1,0 +1,20 @@
+name: WebReader Build 86 Source Compatibility QA
+
+on:
+  push:
+    branches:
+      - qa/build86-source-compatibility
+
+permissions:
+  contents: read
+
+jobs:
+  public-source-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check public read responses
+        run: python3 ci/probe_build86_sources.py
