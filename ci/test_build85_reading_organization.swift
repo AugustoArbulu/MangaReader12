@@ -37,6 +37,14 @@ struct ReadingOrganizationTests {
         precondition(ChapterReadingOrder.nextUnread(
             after: "missing", in: chapters, readIDs: [], group: nil) == nil)
 
+        let mangaDex = [
+            chapter("team", 1, "MangaDex • Grupo A, Grupo B"),
+            chapter("missing-group", 1, "MangaDex • Grupo não informado"),
+            chapter("single", 2, "MangaDex • Grupo B")
+        ]
+        precondition(ChapterGroupPreference.availableGroups(in: mangaDex) == ["Grupo A", "Grupo B"])
+        precondition(onlyPreferred.visibleChapters(from: mangaDex).map(\.id) == ["team"])
+
         let distinct = [
             chapter("start", 0),
             chapter("extras-A", nil, "Grupo B"),

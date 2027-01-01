@@ -43,7 +43,9 @@ final class ChapterGroupPickerViewController: UITableViewController {
     override func tableView(
         _ tableView: UITableView, cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        let identifier = indexPath.section == 0 ? "TranslationGroup" : "TranslationFilter"
+        let cell = tableView.dequeueReusableCell(withIdentifier: identifier)
+            ?? UITableViewCell(style: .default, reuseIdentifier: identifier)
         ThemeManager.shared.style(cell: cell)
         if indexPath.section == 1 {
             cell.textLabel?.text = "Somente grupo preferido"
@@ -190,7 +192,9 @@ final class LinkedWorksViewController: UITableViewController, UISearchResultsUpd
     override func tableView(
         _ tableView: UITableView, cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        let identifier = "LinkedWork"
+        let cell = tableView.dequeueReusableCell(withIdentifier: identifier)
+            ?? UITableViewCell(style: .subtitle, reuseIdentifier: identifier)
         let item = indexPath.section == 0 ? links[indexPath.row] : candidates[indexPath.row]
         ThemeManager.shared.style(cell: cell)
         cell.textLabel?.text = item.title

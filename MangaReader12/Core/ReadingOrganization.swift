@@ -16,9 +16,19 @@ struct ChapterGroupPreference: Codable, Equatable {
     let group: String
     let onlyPreferred: Bool
 
-    static func name(for chapter: Chapter) -> String? {
-        let name = chapter.scanlator?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name?.isEmpty == false ? name : nil
+    private static func names(for chapter: Chapter) -> [String] {
+        guard let value = chapter.scanlator?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return [] }
+        let mangaDexPrefix = "MangaDex • "
+        guard value.hasPrefix(mangaDexPrefix) else { return [value] }
+
+        // The MangaDex pilot prefixes its display label and joins co-credited
+        // groups with comma-space. Its fallback label carries no group.
+        let credit = String(value.dropFirst(mangaDexPrefix.count))
+        guard credit != "Grupo não informado" else { return [] }
+        return credit.components(separatedBy: ", ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     static func identity(for name: String) -> String {
@@ -27,13 +37,14 @@ struct ChapterGroupPreference: Codable, Equatable {
 
     static func availableGroups(in chapters: [Chapter]) -> [String] {
         var seen = Set<String>()
-        return chapters.compactMap(name(for:)).filter {
+        return chapters.flatMap(names(for:)).filter {
             seen.insert(identity(for: $0)).inserted
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     func matches(_ chapter: Chapter) -> Bool {
-        return Self.name(for: chapter).map(Self.identity(for:)) == Self.identity(for: group)
+        let groupID = Self.identity(for: group)
+        return Self.names(for: chapter).contains { Self.identity(for: $0) == groupID }
     }
 
     func visibleChapters(from chapters: [Chapter]) -> [Chapter] {
