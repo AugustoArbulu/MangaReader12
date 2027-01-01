@@ -12,6 +12,7 @@
 		A10000000000000000000003 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* LaunchScreen.storyboard */; };
 		A10000000000000000000004 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* Models.swift */; };
 		A18500000000000000000001 /* ReadingOrganization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28500000000000000000001 /* ReadingOrganization.swift */; };
+		A18700000000000000000001 /* MangaDotSourceTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28700000000000000000001 /* MangaDotSourceTest.swift */; };
 		A10000000000000000000005 /* CoreDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* CoreDiagnostics.swift */; };
 		A10000000000000000000006 /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* SQLiteDatabase.swift */; };
 		A10000000000000000000007 /* HTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* HTTPClient.swift */; };
@@ -34,6 +35,7 @@
 		A10000000000000000000018 /* CategoryViewControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* CategoryViewControllers.swift */; };
 		A10000000000000000000019 /* ReaderPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001A /* ReaderPreferences.swift */; };
 		A18500000000000000000002 /* ReadingOrganizationViewControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28500000000000000000002 /* ReadingOrganizationViewControllers.swift */; };
+		A18700000000000000000002 /* MangaDotSourceTestViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28700000000000000000002 /* MangaDotSourceTestViewController.swift */; };
 		A1000000000000000000001A /* DownloadsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* DownloadsViewController.swift */; };
 		A1000000000000000000001B /* ReaderSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* ReaderSettingsViewController.swift */; };
 		A1000000000000000000001C /* MangaArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001D /* MangaArtwork.swift */; };
@@ -95,6 +97,7 @@
 		A20000000000000000000004 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		A20000000000000000000005 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		A28500000000000000000001 /* ReadingOrganization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingOrganization.swift; sourceTree = "<group>"; };
+		A28700000000000000000001 /* MangaDotSourceTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDotSourceTest.swift; sourceTree = "<group>"; };
 		A20000000000000000000006 /* CoreDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreDiagnostics.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* SQLiteDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteDatabase.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* HTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPClient.swift; sourceTree = "<group>"; };
@@ -117,6 +120,7 @@
 		A20000000000000000000019 /* CategoryViewControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryViewControllers.swift; sourceTree = "<group>"; };
 		A2000000000000000000001A /* ReaderPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPreferences.swift; sourceTree = "<group>"; };
 		A28500000000000000000002 /* ReadingOrganizationViewControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingOrganizationViewControllers.swift; sourceTree = "<group>"; };
+		A28700000000000000000002 /* MangaDotSourceTestViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDotSourceTestViewController.swift; sourceTree = "<group>"; };
 		A2000000000000000000001B /* DownloadsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsViewController.swift; sourceTree = "<group>"; };
 		A2000000000000000000001C /* ReaderSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSettingsViewController.swift; sourceTree = "<group>"; };
 		A2000000000000000000001D /* MangaArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaArtwork.swift; sourceTree = "<group>"; };
@@ -225,6 +229,7 @@
 			children = (
 				A20000000000000000000005 /* Models.swift */,
 				A28500000000000000000001 /* ReadingOrganization.swift */,
+				A28700000000000000000001 /* MangaDotSourceTest.swift */,
 				A28200000000000000000001 /* MangaDexChapterLanguage.swift */,
 				A28300000000000000000001 /* MangaDexTags.swift */,
 				A20000000000000000000006 /* CoreDiagnostics.swift */,
@@ -310,6 +315,7 @@
 				A20000000000000000000019 /* CategoryViewControllers.swift */,
 				A2000000000000000000001A /* ReaderPreferences.swift */,
 				A28500000000000000000002 /* ReadingOrganizationViewControllers.swift */,
+				A28700000000000000000002 /* MangaDotSourceTestViewController.swift */,
 				A27900000000000000000004 /* OPDSCatalogViewController.swift */,
 				A27900000000000000000003 /* MihonImportViewController.swift */,
 				A2000000000000000000001B /* DownloadsViewController.swift */,
@@ -432,6 +438,7 @@
 				A10000000000000000000002 /* RootViewController.swift in Sources */,
 				A10000000000000000000004 /* Models.swift in Sources */,
 				A18500000000000000000001 /* ReadingOrganization.swift in Sources */,
+				A18700000000000000000001 /* MangaDotSourceTest.swift in Sources */,
 				A18200000000000000000001 /* MangaDexChapterLanguage.swift in Sources */,
 				A18300000000000000000001 /* MangaDexTags.swift in Sources */,
 				A10000000000000000000005 /* CoreDiagnostics.swift in Sources */,
@@ -456,6 +463,7 @@
 				A10000000000000000000018 /* CategoryViewControllers.swift in Sources */,
 				A10000000000000000000019 /* ReaderPreferences.swift in Sources */,
 				A18500000000000000000002 /* ReadingOrganizationViewControllers.swift in Sources */,
+				A18700000000000000000002 /* MangaDotSourceTestViewController.swift in Sources */,
 				A1000000000000000000001A /* DownloadsViewController.swift in Sources */,
 				A1000000000000000000001B /* ReaderSettingsViewController.swift in Sources */,
 				A1000000000000000000001C /* MangaArtwork.swift in Sources */,
@@ -547,7 +555,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 86;
+				CURRENT_PROJECT_VERSION = 87;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -584,7 +592,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 86;
+				CURRENT_PROJECT_VERSION = 87;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",

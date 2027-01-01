@@ -101,6 +101,7 @@ final class ExploreViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
         case repositories
         case installedSources
+        case sourceTests
         case webReading
     }
 
@@ -264,6 +265,7 @@ final class ExploreViewController: UITableViewController {
         switch Section(rawValue: section) {
         case .repositories: return startupError == nil ? repositories.count : 1
         case .installedSources: return startupError == nil ? sources.count : 0
+        case .sourceTests: return 1
         case .webReading: return webReadingSites.count
         case nil: return 0
         }
@@ -276,6 +278,7 @@ final class ExploreViewController: UITableViewController {
         switch Section(rawValue: section) {
         case .repositories: return startupError == nil ? "Repositórios" : "Erro"
         case .installedSources: return startupError == nil ? "Sources instaladas" : nil
+        case .sourceTests: return "Sources em teste"
         case .webReading: return "Leitura pelo site"
         case nil: return nil
         }
@@ -285,6 +288,15 @@ final class ExploreViewController: UITableViewController {
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
+        if indexPath.section == Section.sourceTests.rawValue {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "MangaDotSourceTest")
+                ?? UITableViewCell(style: .default, reuseIdentifier: "MangaDotSourceTest")
+            ThemeManager.shared.style(cell: cell)
+            cell.textLabel?.text = "MangaDot · teste nativo"
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        }
+
         if indexPath.section == Section.webReading.rawValue {
             let site = webReadingSites[indexPath.row]
             let cell = tableView.dequeueReusableCell(withIdentifier: "WebReadingSite")
@@ -343,6 +355,11 @@ final class ExploreViewController: UITableViewController {
         didSelectRowAt indexPath: IndexPath
     ) {
         tableView.deselectRow(at: indexPath, animated: true)
+
+        if indexPath.section == Section.sourceTests.rawValue {
+            navigationController?.pushViewController(MangaDotSourceTestViewController(), animated: true)
+            return
+        }
 
         if indexPath.section == Section.webReading.rawValue {
             let browser = SFSafariViewController(url: webReadingSites[indexPath.row].url)
