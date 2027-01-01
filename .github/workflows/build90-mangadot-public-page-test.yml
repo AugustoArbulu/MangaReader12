@@ -43,15 +43,29 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist")" = 12.0
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = 90
           test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
-      - name: Protect the Xcode archive for private transfer
+      - name: Package the unsigned iOS app as an IPA
         run: |
           set -euo pipefail
           umask 077
           stage="$(mktemp -d "$RUNNER_TEMP/wr90-transfer.XXXXXXXX")"
           trap 'rm -rf "$stage"' EXIT
-          archive="$RUNNER_TEMP/WebReader-Build90-iOS12.xcarchive"
-          ditto -c -k --keepParent "$archive" "$stage/WebReader-Build90-iOS12.xcarchive.zip"
-          unzip -tq "$stage/WebReader-Build90-iOS12.xcarchive.zip"
+          app="$RUNNER_TEMP/WebReader-Build90-iOS12.xcarchive/Products/Applications/MangaReader12.app"
+          mkdir "$stage/Payload"
+          /usr/bin/ditto "$app" "$stage/Payload/MangaReader12.app"
+          ipa="$stage/WebReader-Build90-MangaDot-Public-Page-Test-iOS12-unsigned.ipa"
+          (
+            cd "$stage"
+            /usr/bin/zip -qry "$ipa" Payload
+          )
+          /usr/bin/unzip -tq "$ipa"
+          /usr/bin/unzip -p "$ipa" Payload/MangaReader12.app/Info.plist | python3 -c '
+          import plistlib, sys
+          info = plistlib.load(sys.stdin.buffer)
+          assert info["CFBundleVersion"] == "90"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          '
+          shasum -a 256 "$ipa"
           cat > "$stage/recipient.pem" <<'PEM'
           -----BEGIN CERTIFICATE-----
           MIIDQTCCAimgAwIBAgIUYyo8h+l995t0RCglVDn/6OWv9+owDQYJKoZIhvcNAQEL
@@ -75,13 +89,13 @@ jobs:
           -----END CERTIFICATE-----
           PEM
           "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-gcm \
-            -in "$stage/WebReader-Build90-iOS12.xcarchive.zip" -outform DER \
-            -out "$RUNNER_TEMP/WebReader-Build90-iOS12.xcarchive.zip.cms" \
+            -in "$ipa" -outform DER \
+            -out "$RUNNER_TEMP/WebReader-Build90-MangaDot-Public-Page-Test-iOS12-unsigned.ipa.cms" \
             -recip "$stage/recipient.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
-      - name: Upload the encrypted Xcode archive
+      - name: Upload the encrypted unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: WebReader-Build90-iOS12-xcarchive-encrypted
-          path: ${{ runner.temp }}/WebReader-Build90-iOS12.xcarchive.zip.cms
+          name: WebReader-Build90-iOS12-unsigned-ipa-encrypted
+          path: ${{ runner.temp }}/WebReader-Build90-MangaDot-Public-Page-Test-iOS12-unsigned.ipa.cms
           retention-days: 1
           if-no-files-found: error
