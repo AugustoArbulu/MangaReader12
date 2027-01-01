@@ -143,3 +143,126 @@ struct MangaDexTagCatalogue {
         return text
     }
 }
+
+struct MangaDexCatalogueFilters: Codable, Equatable {
+    enum WorkType: String, CaseIterable, Codable {
+        case manga = "Mangá"
+        case manhwa = "Manhwa"
+        case manhua = "Manhua"
+
+        var originalLanguages: [String] {
+            switch self {
+            case .manga: return ["ja"]
+            case .manhwa: return ["ko"]
+            case .manhua: return ["zh", "zh-hk"]
+            }
+        }
+    }
+
+    enum Status: String, CaseIterable, Codable {
+        case ongoing, completed, hiatus, cancelled
+
+        var title: String {
+            switch self {
+            case .ongoing: return "Em andamento"
+            case .completed: return "Completo"
+            case .hiatus: return "Em pausa"
+            case .cancelled: return "Cancelado"
+            }
+        }
+    }
+
+    enum Sort: String, CaseIterable, Codable {
+        case followedCount, latestUploadedChapter, title, rating
+
+        var label: String {
+            switch self {
+            case .followedCount: return "Popularidade"
+            case .latestUploadedChapter: return "Últimas atualizações"
+            case .title: return "Título"
+            case .rating: return "Avaliação"
+            }
+        }
+    }
+
+    enum Direction: String, Codable {
+        case ascending = "Ascending"
+        case descending = "Descending"
+
+        var queryValue: String { return self == .ascending ? "asc" : "desc" }
+    }
+
+    enum Rating: String, CaseIterable, Codable {
+        case safe, suggestive, erotica, pornographic
+
+        var title: String {
+            switch self {
+            case .safe: return "Livre"
+            case .suggestive: return "Sugestivo"
+            case .erotica: return "Erótico (18+)"
+            case .pornographic: return "Pornográfico (18+)"
+            }
+        }
+    }
+
+    static let defaultRatings: [Rating] = [.safe, .suggestive]
+    private static let preferenceKey = "explore.mangadex.catalogueFilters"
+
+    var types: [WorkType] = []
+    var statuses: [Status] = []
+    var ratings: [Rating] = MangaDexCatalogueFilters.defaultRatings
+    var sort: Sort?
+    var direction: Direction?
+
+    static var current: Self {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: preferenceKey),
+                  let filters = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+            return filters
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: preferenceKey)
+            }
+        }
+    }
+
+    func apply(to request: HTTPRequest) -> HTTPRequest {
+        guard request.method.uppercased() == "GET", request.body == nil,
+              var url = URLComponents(string: request.url),
+              url.scheme?.lowercased() == "https", url.host?.lowercased() == "api.mangadex.org",
+              url.port == nil || url.port == 443, url.user == nil, url.password == nil,
+              url.path == "/manga" else { return request }
+
+        var items = url.percentEncodedQueryItems ?? []
+        let keys = ["originalLanguage[]", "status[]", "contentRating[]"]
+        items.removeAll { keys.contains($0.name.removingPercentEncoding ?? $0.name) }
+
+        let languages = Array(Set(types.flatMap(\.originalLanguages))).sorted()
+        items.append(contentsOf: languages.map { URLQueryItem(name: "originalLanguage%5B%5D", value: $0) })
+        items.append(contentsOf: Set(statuses.map(\.rawValue)).sorted().map {
+            URLQueryItem(name: "status%5B%5D", value: $0)
+        })
+        let content = ratings.isEmpty ? Self.defaultRatings : ratings
+        items.append(contentsOf: Set(content.map(\.rawValue)).sorted().map {
+            URLQueryItem(name: "contentRating%5B%5D", value: $0)
+        })
+
+        if sort != nil || direction != nil {
+            let existing = items.first { ($0.name.removingPercentEncoding ?? $0.name).hasPrefix("order[") }
+            items.removeAll { ($0.name.removingPercentEncoding ?? $0.name).hasPrefix("order[") }
+            let defaultKey = items.contains { $0.name == "title" && $0.value?.isEmpty == false }
+                ? "relevance" : Sort.followedCount.rawValue
+            let name = sort.map { "order%5B" + $0.rawValue + "%5D" }
+                ?? existing?.name ?? "order%5B" + defaultKey + "%5D"
+            let order = direction?.queryValue ?? (sort == .title ? "asc" : "desc")
+            items.append(URLQueryItem(name: name, value: order))
+        }
+
+        url.percentEncodedQueryItems = items
+        guard let address = url.url?.absoluteString else { return request }
+        var filtered = request
+        filtered.url = address
+        return filtered
+    }
+}

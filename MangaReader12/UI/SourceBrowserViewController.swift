@@ -105,10 +105,9 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         navigationItem.searchController = sourceSearchController
         navigationItem.hidesSearchBarWhenScrolling = false
         if isMangaDex {
-            navigationItem.rightBarButtonItems = [
-                UIBarButtonItem(title: "Idioma", style: .plain, target: self, action: #selector(showMangaDexLanguage)),
-                UIBarButtonItem(title: "Tags", style: .plain, target: self, action: #selector(showMangaDexTags))
-            ]
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                title: "Idioma", style: .plain, target: self, action: #selector(showMangaDexLanguage)
+            )
         }
         definesPresentationContext = true
         configureBrowseHeader()
@@ -166,7 +165,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             remoteFilters.statuses.count + (remoteFilters.sort == nil ? 0 : 1) +
             (remoteFilters.order == nil ? 0 : 1)
         browseHeaderButton.setTitle(
-            "Explorar: " + title +
+            (isMangaDex ? "Filtros: " : "Explorar: ") + title +
                 (remoteFilterOptions != nil && remoteCount > 0
                     ? "   • " + String(remoteCount) + " filtros da fonte" : "") +
                 (active > 0 ? "   • " + String(active) + " exclusões locais" : "") +
@@ -228,7 +227,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
     }
 
     private func loadRemoteFilterOptions() {
-        guard let runtime = runtime else { return }
+        guard !isMangaDex, let runtime = runtime else { return }
         runtime.callDecoded(
             "filterOptions",
             as: SourceRemoteFilterOptions.self
@@ -274,50 +273,52 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         present(sheet, animated: true)
     }
 
-    @objc private func showMangaDexTags() {
-        let selection = MangaDexTagSelection.current
-        let loader = mangaDexTags
-        let picker = SourceTagIndexViewController(
-            included: selection.included.map { "tag:" + $0 },
-            excluded: selection.excluded.map { "tag:" + $0 },
-            allowsExclusions: true, hasTagNamespaces: false,
-            catalogueOnly: true, catalogueLabel: { loader.catalogue?.label(for: $0) },
-            loader: { _, _, query, _, completion in
-                loader.load { result in
-                    completion(result.map { catalogue in
-                        let entries = catalogue.matching(query).map { tag in
-                            SourceIndexedTag(term: tag.term, name: tag.name, namespace: tag.group, count: nil)
-                        }
-                        return SourceTagIndexPage(items: entries, nextOffset: nil)
-                    })
-                }
-            }
-        ) { [weak self] included, excluded in
-            guard let self = self else { return }
-            let selection = MangaDexTagSelection(included: included, excluded: excluded)
-            guard selection != MangaDexTagSelection.current else { return }
-            MangaDexTagSelection.current = selection
-            self.updateBrowseHeader()
-            self.loadFirstPage()
-        }
-        let navigation = UINavigationController(rootViewController: picker)
-        navigation.modalPresentationStyle = .fullScreen
-        present(navigation, animated: true)
+    private var savedMangaDexFilters: SourceRemoteFilterSelection {
+        let tags = MangaDexTagSelection.current
+        let filters = MangaDexCatalogueFilters.current
+        let ratings = filters.ratings.isEmpty ? MangaDexCatalogueFilters.defaultRatings : filters.ratings
+        return SourceRemoteFilterSelection(
+            includedTags: tags.included, excludedTags: tags.excluded,
+            types: filters.types.map(\.rawValue), statuses: filters.statuses.map(\.rawValue),
+            sort: filters.sort?.rawValue, order: filters.direction?.rawValue,
+            contentRatings: ratings.map(\.rawValue)
+        )
+    }
+
+    private func saveMangaDexFilters(_ selection: SourceRemoteFilterSelection) {
+        MangaDexTagSelection.current = MangaDexTagSelection(
+            included: selection.includedTags, excluded: selection.excludedTags
+        )
+        MangaDexCatalogueFilters.current = MangaDexCatalogueFilters(
+            types: selection.types.compactMap(MangaDexCatalogueFilters.WorkType.init(rawValue:)),
+            statuses: selection.statuses.compactMap(MangaDexCatalogueFilters.Status.init(rawValue:)),
+            ratings: selection.contentRatings.map { $0.compactMap(MangaDexCatalogueFilters.Rating.init(rawValue:)) }
+                ?? MangaDexCatalogueFilters.defaultRatings,
+            sort: selection.sort.flatMap(MangaDexCatalogueFilters.Sort.init(rawValue:)),
+            direction: selection.order.flatMap(MangaDexCatalogueFilters.Direction.init(rawValue:))
+        )
     }
 
     @objc private func showBrowseMenu() {
+        let initialSelection = isMangaDex ? savedMangaDexFilters : remoteFilters
         let controller = SourceDiscoverySheetViewController(
             categories: browseCategories,
             selectedID: selectedCategory?.id,
             exclusions: excludedTags,
             hideUnknown: hideUnclassified,
-            remoteOptions: remoteFilterOptions,
-            remoteSelection: remoteFilters,
+            remoteOptions: isMangaDex ? .mangaDex : remoteFilterOptions,
+            remoteSelection: initialSelection,
             hiddenCount: manuallyHiddenIDs.count,
             hasTagNamespaces: sourceRecord.manifest.id == "local.hitomi",
             supportsSortOrder: supportsRemoteSortOrder,
-            allowsCanvasSample: sourceRecord.manifest.id == "kei.webtoons.en"
+            allowsCanvasSample: sourceRecord.manifest.id == "kei.webtoons.en",
+            isMangaDex: isMangaDex
         )
+        if isMangaDex {
+            let loader = mangaDexTags
+            controller.mangaDexCatalogue = loader.catalogue
+            controller.loadMangaDexCatalogue = loader.load
+        }
         if remoteFilterOptions?.supportsTagIndex == true, let runtime = runtime {
             controller.tagIndexLoader = { scope, initial, query, offset, completion in
                 runtime.callDecoded(
@@ -330,13 +331,17 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             guard let self = self else { return }
             let previousID = self.selectedCategory?.id
             let wasSearching = self.currentQuery != nil
-            let remoteChanged = self.remoteFilterOptions != nil &&
-                self.remoteFilters != remoteSelection
-            self.remoteFilters = remoteSelection
-            if let data = try? JSONEncoder().encode(remoteSelection) {
-                UserDefaults.standard.set(
-                    data, forKey: "explore.remote." + self.sourceRecord.manifest.id
-                )
+            let remoteChanged = (self.isMangaDex || self.remoteFilterOptions != nil) &&
+                initialSelection != remoteSelection
+            if self.isMangaDex {
+                self.saveMangaDexFilters(remoteSelection)
+            } else {
+                self.remoteFilters = remoteSelection
+                if let data = try? JSONEncoder().encode(remoteSelection) {
+                    UserDefaults.standard.set(
+                        data, forKey: "explore.remote." + self.sourceRecord.manifest.id
+                    )
+                }
             }
             self.selectedCategory = self.browseCategories.first { $0.id == selectedID }
             self.excludedTags = exclusions
@@ -593,7 +598,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
             }
         }
 
-        if remoteFilterOptions != nil && remoteFilters.hasActiveFilters {
+        if !isMangaDex && remoteFilterOptions != nil && remoteFilters.hasActiveFilters {
             // Remote filters must be applied at the source, before paging.
             // Using source.search for empty queries avoids the unfiltered
             // popular/browse paths and works with existing API v1.
@@ -758,6 +763,13 @@ private struct SourceRemoteFilterOptions: Decodable {
     let tagAliases: [String: String]?
     let singleTypeStatus: Bool?
 
+    static let mangaDex = Self(
+        tags: [], types: MangaDexCatalogueFilters.WorkType.allCases.map(\.rawValue),
+        statuses: MangaDexCatalogueFilters.Status.allCases.map(\.rawValue),
+        sorts: MangaDexCatalogueFilters.Sort.allCases.map(\.rawValue),
+        supportsTagExclusions: true, supportsTagIndex: false, tagAliases: nil, singleTypeStatus: false
+    )
+
     static func isIndexedTerm(_ value: String) -> Bool {
         guard value.count <= 178, !value.unicodeScalars.contains(where: {
             CharacterSet.controlCharacters.contains($0)
@@ -798,6 +810,7 @@ private struct SourceRemoteFilterSelection: Codable, Equatable {
     var statuses: [String] = []
     var sort: String? = nil
     var order: String? = nil
+    var contentRatings: [String]? = nil
 
     var hasActiveFilters: Bool {
         return !includedTags.isEmpty || !excludedTags.isEmpty ||
@@ -961,8 +974,6 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
     private let load: Loader
     private let allowsExclusions: Bool
     private let hasTagNamespaces: Bool
-    private let catalogueOnly: Bool
-    private let catalogueLabel: ((String) -> String?)?
     private let onSave: ([String], [String]) -> Void
     private var included: [String]
     private var excluded: [String]
@@ -983,15 +994,12 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
     init(
         included: [String], excluded: [String], allowsExclusions: Bool, hasTagNamespaces: Bool,
-        catalogueOnly: Bool = false, catalogueLabel: ((String) -> String?)? = nil,
         loader: @escaping Loader, onSave: @escaping ([String], [String]) -> Void
     ) {
         self.included = included
         self.excluded = excluded
         self.allowsExclusions = allowsExclusions
         self.hasTagNamespaces = hasTagNamespaces
-        self.catalogueOnly = catalogueOnly
-        self.catalogueLabel = catalogueLabel
         self.load = loader
         self.onSave = onSave
         super.init(style: .grouped)
@@ -1001,7 +1009,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = catalogueOnly ? "Tags do MangaDex" : "Todas as tags"
+        title = "Todas as tags"
         ThemeManager.shared.style(tableView: tableView)
         tableView.keyboardDismissMode = .onDrag
         navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -1027,7 +1035,6 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
         let controls = UIStackView(arrangedSubviews: [scopeButton, letterButton, mode])
         scopeButton.isHidden = !hasTagNamespaces
-        letterButton.isHidden = catalogueOnly
         mode.isHidden = !allowsExclusions
         controls.axis = .horizontal
         controls.spacing = 8
@@ -1132,7 +1139,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
         if indexPath.section == 0 {
             let term = selectedTerm(at: indexPath.row)
-            cell.textLabel?.text = catalogueLabel?(term) ?? (catalogueOnly ? "Tag do MangaDex" : term)
+            cell.textLabel?.text = term
             cell.detailTextLabel?.text = indexPath.row < included.count ? "Incluída · toque para remover" :
                 "Excluída · toque para remover"
         } else if entries.isEmpty {
@@ -1235,7 +1242,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 // A custom iOS 12 UIKit bottom sheet replaces UIAlertController actionSheet.
 // It is full-screen dimmed even on iPad, and its content is vertically scrollable
 // on older 4-inch devices. Categories come solely from optional source metadata.
-private final class SourceDiscoverySheetViewController: UIViewController {
+private final class SourceDiscoverySheetViewController: UIViewController, UISearchBarDelegate {
     typealias FilterCallback = (
         String?, Set<String>, Bool, Bool, SourceRemoteFilterSelection
     ) -> Void
@@ -1243,6 +1250,8 @@ private final class SourceDiscoverySheetViewController: UIViewController {
     var onRestoreHidden: (() -> Void)?
     var onRequestCanvasSample: (() -> Void)?
     var tagIndexLoader: SourceTagIndexViewController.Loader?
+    var mangaDexCatalogue: MangaDexTagCatalogue?
+    var loadMangaDexCatalogue: ((@escaping (Result<MangaDexTagCatalogue, Error>) -> Void) -> Void)?
 
     private let indexedTagsButton = UIButton(type: .system)
     private let categories: [SourceBrowseCategory]
@@ -1256,6 +1265,11 @@ private final class SourceDiscoverySheetViewController: UIViewController {
     private let allowsCanvasSample: Bool
     private let hasTagNamespaces: Bool
     private let supportsSortOrder: Bool
+    private let isMangaDex: Bool
+    private let mangaDexTagSections = UIStackView()
+    private let mangaDexTagSearch = UISearchBar()
+    private var loadingMangaDexTags = false
+    private var mangaDexTagsError: String?
 
     private let backdrop = UIControl()
     private let sheet = UIView()
@@ -1271,6 +1285,7 @@ private final class SourceDiscoverySheetViewController: UIViewController {
     private var remoteStatusChips: [String: UIButton] = [:]
     private var remoteSortChips: [String: UIButton] = [:]
     private var remoteOrderChips: [String: UIButton] = [:]
+    private var ratingChips: [String: UIButton] = [:]
 
     private let exclusionChoices: [(id: String, label: String)] = [
         ("bl", "BL (Boys' Love)"),
@@ -1290,7 +1305,8 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         hiddenCount: Int,
         hasTagNamespaces: Bool,
         supportsSortOrder: Bool,
-        allowsCanvasSample: Bool
+        allowsCanvasSample: Bool,
+        isMangaDex: Bool = false
     ) {
         self.categories = categories
         self.selectedID = selectedID
@@ -1302,6 +1318,7 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         self.hasTagNamespaces = hasTagNamespaces
         self.supportsSortOrder = supportsSortOrder
         self.allowsCanvasSample = allowsCanvasSample
+        self.isMangaDex = isMangaDex
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1405,6 +1422,7 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         createSections()
         createFooter()
         refreshSelections()
+        if isMangaDex && mangaDexCatalogue == nil { fetchMangaDexTags() }
     }
 
     private func createSections() {
@@ -1457,20 +1475,32 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                     selection: .remoteType
                 )
             }
+            if isMangaDex {
+                addSection(
+                    title: "CLASSIFICAÇÃO DE CONTEÚDO",
+                    subtitle: "As opções 18+ precisam ser selecionadas. Sem seleção, use Livre e Sugestivo.",
+                    choices: MangaDexCatalogueFilters.Rating.allCases.map { ($0.rawValue, $0.title) },
+                    selection: .contentRating
+                )
+            }
             if options.statuses != ["Todos"] {
                 addSection(
                     title: "STATUS",
                     subtitle: options.requiresSingleTypeStatus
                         ? "Um status por vez. Nenhum marcado = todos."
                         : "Selecione um ou mais status. Nenhum = todos.",
-                    choices: options.statuses.map { ($0, $0) },
+                    choices: options.statuses.map {
+                        ($0, isMangaDex ? MangaDexCatalogueFilters.Status(rawValue: $0)?.title ?? $0 : $0)
+                    },
                     selection: .remoteStatus
                 )
             }
             addSection(
                 title: "ORDENAR POR",
                 subtitle: "Sem seleção, use a ordenação da seção atual.",
-                choices: options.sorts.map { ($0, $0) },
+                choices: options.sorts.map {
+                    ($0, isMangaDex ? MangaDexCatalogueFilters.Sort(rawValue: $0)?.label ?? $0 : $0)
+                },
                 selection: .remoteSort
             )
             if supportsSortOrder {
@@ -1483,6 +1513,20 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                     selection: .remoteOrder
                 )
             }
+        }
+
+        if isMangaDex {
+            mangaDexTagSearch.placeholder = "Buscar uma tag"
+            mangaDexTagSearch.autocapitalizationType = .none
+            mangaDexTagSearch.autocorrectionType = .no
+            mangaDexTagSearch.delegate = self
+            ThemeManager.shared.style(searchBar: mangaDexTagSearch)
+            scroller.keyboardDismissMode = .onDrag
+            content.addArrangedSubview(mangaDexTagSearch)
+            mangaDexTagSections.axis = .vertical
+            mangaDexTagSections.spacing = content.spacing
+            content.addArrangedSubview(mangaDexTagSections)
+            renderMangaDexTags()
         }
 
         // Preserve older local exclusions if a source gains remote filters;
@@ -1569,6 +1613,67 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         }
     }
 
+    @objc private func fetchMangaDexTags() {
+        guard let load = loadMangaDexCatalogue, !loadingMangaDexTags else { return }
+        loadingMangaDexTags = true
+        mangaDexTagsError = nil
+        renderMangaDexTags()
+        load { [weak self] result in
+            guard let self = self else { return }
+            self.loadingMangaDexTags = false
+            switch result {
+            case .success(let catalogue): self.mangaDexCatalogue = catalogue
+            case .failure(let error): self.mangaDexTagsError = error.localizedDescription
+            }
+            self.renderMangaDexTags()
+            self.refreshSelections()
+        }
+    }
+
+    private func renderMangaDexTags() {
+        for view in mangaDexTagSections.arrangedSubviews {
+            mangaDexTagSections.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        remoteTagChips.removeAll()
+        mangaDexTagSearch.isUserInteractionEnabled = mangaDexCatalogue != nil
+        let explanation = UILabel()
+        explanation.numberOfLines = 0
+        explanation.font = UIFont.systemFont(ofSize: 12)
+        explanation.textColor = ThemeManager.shared.palette.secondaryText
+        guard let catalogue = mangaDexCatalogue else {
+            explanation.text = mangaDexTagsError ?? "Carregando tags do MangaDex…"
+            mangaDexTagSections.addArrangedSubview(explanation)
+            if mangaDexTagsError != nil {
+                mangaDexTagSections.addArrangedSubview(
+                    makeWideAction(title: "Tentar carregar tags", action: #selector(fetchMangaDexTags))
+                )
+            }
+            return
+        }
+        let query = (mangaDexTagSearch.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = catalogue.matching(query)
+        explanation.text = matching.isEmpty ? "Nenhuma tag encontrada." :
+            "Tags · 1 toque para excluir, 2 para incluir, 3 para limpar."
+        mangaDexTagSections.addArrangedSubview(explanation)
+        for (group, heading) in [("Gênero", "GÊNEROS"), ("Tema", "TEMAS"),
+                                 ("Formato", "FORMATOS"), ("Conteúdo", "TAGS DE CONTEÚDO"), ("Tag", "OUTRAS TAGS")] {
+            let tags = matching.filter { $0.group == group }
+            guard !tags.isEmpty else { continue }
+            addSection(title: heading, subtitle: "", choices: tags.map { ($0.id, $0.name) },
+                       selection: .remoteTag, container: mangaDexTagSections)
+        }
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        renderMangaDexTags()
+        refreshSelections()
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.resignFirstResponder()
+    }
+
     private func makeWideAction(title: String, action: Selector) -> UIButton {
         let button = UIButton(type: .system)
         button.setTitle(title, for: .normal)
@@ -1605,27 +1710,31 @@ private final class SourceDiscoverySheetViewController: UIViewController {
 
     private enum ChoiceKind {
         case category, exclusion, remoteTag, remoteType, remoteStatus,
-             remoteSort, remoteOrder
+             remoteSort, remoteOrder, contentRating
     }
 
     private func addSection(
         title: String,
         subtitle: String,
         choices: [(String, String)],
-        selection: ChoiceKind
+        selection: ChoiceKind,
+        container: UIStackView? = nil
     ) {
+        let target = container ?? content
         let header = UILabel()
         header.text = title
         header.textColor = ThemeManager.shared.palette.secondaryText
         header.font = UIFont.systemFont(ofSize: 11, weight: .bold)
-        content.addArrangedSubview(header)
+        target.addArrangedSubview(header)
 
-        let detail = UILabel()
-        detail.text = subtitle
-        detail.numberOfLines = 0
-        detail.textColor = ThemeManager.shared.palette.secondaryText
-        detail.font = UIFont.systemFont(ofSize: 12)
-        content.addArrangedSubview(detail)
+        if !subtitle.isEmpty {
+            let detail = UILabel()
+            detail.text = subtitle
+            detail.numberOfLines = 0
+            detail.textColor = ThemeManager.shared.palette.secondaryText
+            detail.font = UIFont.systemFont(ofSize: 12)
+            target.addArrangedSubview(detail)
+        }
 
         for start in stride(from: 0, to: choices.count, by: 2) {
             let row = UIStackView()
@@ -1675,13 +1784,17 @@ private final class SourceDiscoverySheetViewController: UIViewController {
                     button.accessibilityIdentifier = "discover.remote.order." + choice.0
                     remoteOrderChips[choice.0] = button
                     button.addTarget(self, action: #selector(remoteOrderTapped(_:)), for: .touchUpInside)
+                case .contentRating:
+                    button.accessibilityIdentifier = "discover.remote.rating." + choice.0
+                    ratingChips[choice.0] = button
+                    button.addTarget(self, action: #selector(contentRatingTapped(_:)), for: .touchUpInside)
                 }
                 row.addArrangedSubview(button)
             }
             if end == start + 1 {
                 row.addArrangedSubview(UIView())
             }
-            content.addArrangedSubview(row)
+            target.addArrangedSubview(row)
         }
     }
 
@@ -1747,7 +1860,8 @@ private final class SourceDiscoverySheetViewController: UIViewController {
             let color = excluded
                 ? UIColor(red: 0.83, green: 0.29, blue: 0.32, alpha: 1)
                 : palette.accent
-            button.setTitle((excluded ? "− " : (included ? "+ " : "")) + tag, for: .normal)
+            let label = mangaDexCatalogue?.label(for: tag) ?? tag
+            button.setTitle((excluded ? "− " : (included ? "+ " : "")) + label, for: .normal)
             button.backgroundColor = (excluded || included)
                 ? color.withAlphaComponent(0.17) : palette.secondaryBackground
             button.layer.borderColor =
@@ -1774,6 +1888,7 @@ private final class SourceDiscoverySheetViewController: UIViewController {
         styleRemote(remoteStatusChips, selected: remoteSelection.statuses)
         styleRemote(remoteSortChips, selected: remoteSelection.sort.map { [$0] } ?? [])
         styleRemote(remoteOrderChips, selected: remoteSelection.order.map { [$0] } ?? [])
+        styleRemote(ratingChips, selected: remoteSelection.contentRatings ?? MangaDexCatalogueFilters.defaultRatings.map(\.rawValue))
         unknownToggle.isOn = hideUnknown
         unknownToggle.isEnabled = !exclusions.isEmpty
     }
@@ -1800,7 +1915,17 @@ private final class SourceDiscoverySheetViewController: UIViewController {
     @objc private func remoteTagTapped(_ button: UIButton) {
         guard let tag = button.accessibilityIdentifier?
             .replacingOccurrences(of: "discover.remote.tag.", with: ""),
-            let options = remoteOptions, options.tags.contains(tag) else { return }
+            let options = remoteOptions,
+            (isMangaDex ? mangaDexCatalogue?.label(for: tag) != nil : options.tags.contains(tag)) else { return }
+        let selected = remoteSelection.includedTags.contains(tag) || remoteSelection.excludedTags.contains(tag)
+        if isMangaDex && !selected &&
+            remoteSelection.includedTags.count + remoteSelection.excludedTags.count >= MangaDexTagSelection.maximumCount {
+            let alert = UIAlertController(title: "Limite de tags",
+                                          message: "Remova uma das 12 tags para adicionar outra.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+            return
+        }
         remoteSelection.excludedTags.removeAll { $0 == tag }
         if remoteSelection.includedTags.contains(tag) {
             remoteSelection.includedTags.removeAll { $0 == tag }
@@ -1856,6 +1981,15 @@ private final class SourceDiscoverySheetViewController: UIViewController {
             .replacingOccurrences(of: "discover.remote.order.", with: ""),
             ["Ascending", "Descending"].contains(value) else { return }
         remoteSelection.order = remoteSelection.order == value ? nil : value
+        refreshSelections()
+    }
+
+    @objc private func contentRatingTapped(_ button: UIButton) {
+        guard let value = button.accessibilityIdentifier?.replacingOccurrences(of: "discover.remote.rating.", with: ""),
+              MangaDexCatalogueFilters.Rating(rawValue: value) != nil else { return }
+        var ratings = remoteSelection.contentRatings ?? MangaDexCatalogueFilters.defaultRatings.map(\.rawValue)
+        if ratings.contains(value) { ratings.removeAll { $0 == value } } else { ratings.append(value) }
+        remoteSelection.contentRatings = ratings
         refreshSelections()
     }
 
