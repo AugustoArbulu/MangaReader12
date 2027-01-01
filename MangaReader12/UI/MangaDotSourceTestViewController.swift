@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 
 final class MangaDotSourceTestViewController: UITableViewController, UISearchBarDelegate {
     private typealias Probe = MangaDotSourceTest
@@ -22,6 +23,8 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
     private var task: URLSessionDataTask?
     private var loading = false
     private var searchBar: UISearchBar?
+    private var chapterWebView: WKWebView?
+    private var chapterWebTimeout: DispatchWorkItem?
 
     convenience init() {
         self.init(
@@ -46,7 +49,10 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         fatalError("init(coder:) has not been implemented")
     }
 
-    deinit { task?.cancel() }
+    deinit {
+        task?.cancel()
+        chapterWebTimeout?.cancel()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -83,10 +89,16 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         }
     }
 
+    private var actionTitle: String? {
+        if searchBar != nil { return "Testar título ou capítulo" }
+        if case .page = screen { return "Testar imagem publicada no site" }
+        return nil
+    }
+
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? report.count + (searchBar == nil ? 0 : 1) : items.count
+        return section == 0 ? report.count + (actionTitle == nil ? 0 : 1) : items.count
     }
 
     override func tableView(
@@ -105,14 +117,14 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         _ tableView: UITableView, cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
         if indexPath.section == 0 {
-            if searchBar != nil && indexPath.row == 0 {
-                let cell = makeTextCell("Testar título ou capítulo")
+            if indexPath.row == 0, let actionTitle = actionTitle {
+                let cell = makeTextCell(actionTitle)
                 cell.textLabel?.textColor = ThemeManager.shared.palette.accent
                 cell.selectionStyle = loading ? .none : .default
                 cell.accessibilityTraits = loading ? [.button, .notEnabled] : .button
                 return cell
             }
-            let index = indexPath.row - (searchBar == nil ? 0 : 1)
+            let index = indexPath.row - (actionTitle == nil ? 0 : 1)
             return makeTextCell(report[index])
         }
         switch items[indexPath.row] {
@@ -151,7 +163,12 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         guard !loading else { return }
 
         if indexPath.section == 0 {
-            if searchBar != nil && indexPath.row == 0 { loadCatalogue() }
+            guard indexPath.row == 0 else { return }
+            if searchBar != nil {
+                loadCatalogue()
+            } else if case .page(let chapter) = screen {
+                loadPublicChapter(chapter)
+            }
             return
         }
         switch items[indexPath.row] {
@@ -242,8 +259,8 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         }
     }
 
-    private func loadImage(_ request: HTTPRequest) {
-        run("Primeira página", request: request, decode: { data in
+    private func loadImage(_ request: HTTPRequest, label: String = "Primeira página") {
+        run(label, request: request, decode: { data in
             guard let image = ImageCompatibilityDecoder.page(data) else {
                 throw PreviewError.invalidImage
             }
@@ -320,6 +337,134 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         guard !report.isEmpty else { return }
         UIPasteboard.general.string = (["MangaDot · teste nativo"] + report).joined(separator: "\n")
         if !loading { navigationItem.prompt = "Resultado copiado" }
+    }
+}
+
+extension MangaDotSourceTestViewController: WKNavigationDelegate {
+    private func loadPublicChapter(_ chapter: Probe.Chapter) {
+        guard let url = URL(string: chapter.publicLink) else { return }
+
+        items = []
+        loading = true
+        navigationItem.prompt = "Página pública do capítulo · consultando…"
+        refreshResults()
+
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = self
+        chapterWebView = webView
+
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.finishPublicChapter("tempo limite de carregamento")
+        }
+        chapterWebTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: timeout)
+        webView.load(URLRequest(url: url))
+    }
+
+    private func finishPublicChapter(_ detail: String) {
+        guard let webView = chapterWebView else { return }
+        chapterWebView = nil
+        chapterWebTimeout?.cancel()
+        chapterWebTimeout = nil
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+        navigationItem.prompt = nil
+        loading = false
+        showResult("Página pública do capítulo · " + detail)
+    }
+
+    private func matchesPublicChapter(_ url: URL?) -> Bool {
+        guard case .page(let chapter) = screen,
+              let url = url,
+              let opened = Probe.chapter(fromPublicLink: url.absoluteString) else { return false }
+        return opened.id == chapter.id && opened.originHost == chapter.originHost
+            && opened.isUserUpload == chapter.isUserUpload
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard navigationAction.targetFrame?.isMainFrame == true else {
+            decisionHandler(.cancel)
+            return
+        }
+        if matchesPublicChapter(navigationAction.request.url) {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+            finishPublicChapter("navegação saiu do endereço do capítulo")
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        guard navigationResponse.isForMainFrame,
+              let response = navigationResponse.response as? HTTPURLResponse,
+              matchesPublicChapter(response.url) else {
+            decisionHandler(.cancel)
+            finishPublicChapter("resposta fora do endereço do capítulo")
+            return
+        }
+        if response.statusCode == 200, response.mimeType == "text/html" {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+            finishPublicChapter("HTTP \(response.statusCode) · página indisponível")
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard chapterWebView === webView, matchesPublicChapter(webView.url),
+              case .page(let chapter) = screen else { return }
+
+        // Read the first page's ordinary image element without running site APIs.
+        let script = #"""
+            (function() {
+                var images = document.querySelectorAll('img[alt][src]');
+                for (var i = 0; i < images.length; i++) {
+                    if (/\bpage\s+1\s*$/i.test(images[i].getAttribute('alt'))) {
+                        return images[i].currentSrc || images[i].src;
+                    }
+                }
+                return null;
+            })()
+            """#
+        webView.evaluateJavaScript(script) { [weak self, weak webView] value, error in
+            guard let self = self, let webView = webView, self.chapterWebView === webView else { return }
+            guard error == nil, let address = value as? String, let url = URL(string: address) else {
+                self.finishPublicChapter("a página não informou o endereço da primeira imagem")
+                return
+            }
+            guard url.scheme == "https", url.host == chapter.originHost, url.port == nil,
+                  url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+                  url.path.hasPrefix("/chapters/") else {
+                self.finishPublicChapter("endereço da imagem fora do escopo do teste")
+                return
+            }
+            self.finishPublicChapter("HTTP 200 · endereço da primeira imagem encontrado")
+            self.loadImage(
+                HTTPRequest(url: url.absoluteString, headers: ["Accept": "image/*"]),
+                label: "Imagem publicada · leitor nativo"
+            )
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        reportWebNavigationFailure(webView, error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        reportWebNavigationFailure(webView, error)
+    }
+
+    private func reportWebNavigationFailure(_ webView: WKWebView, _ error: Error) {
+        guard chapterWebView === webView else { return }
+        finishPublicChapter("falha de navegação (\((error as NSError).code))")
     }
 }
 
