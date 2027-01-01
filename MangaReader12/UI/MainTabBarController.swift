@@ -1,6 +1,5 @@
 import UIKit
 import WebKit
-import Network
 
 final class MainTabBarController: UITabBarController {
     override func viewDidLoad() {
@@ -1232,7 +1231,6 @@ private final class MangaDexHTTPSDiagnostics {
 private final class MangaDexAlternateTLSProbe: NSObject, WKNavigationDelegate {
     private var results: [String] = []
     private var webView: WKWebView?
-    private var networkConnection: NWConnection?
     private var callback: (([String]) -> Void)?
     private var webFinished = false
     private var networkFinished = false
@@ -1315,37 +1313,22 @@ private final class MangaDexAlternateTLSProbe: NSObject, WKNavigationDelegate {
     }
 
     private func startNetwork() {
-        let options = NWProtocolTLS.Options()
-        // No verify override: Network.framework performs standard
-        // hostname + certificate trust validation for this TLS hostname.
-        let parameters = NWParameters(
-            tls: options,
-            tcp: NWProtocolTCP.Options()
-        )
-        let endpoint = NWEndpoint.Port(rawValue: 443)!
-        let connection = NWConnection(
-            host: NWEndpoint.Host("api.mangadex.org"),
-            port: endpoint,
-            using: parameters
-        )
-        networkConnection = connection
-        let queue = DispatchQueue(label: "mangareader12.mangadex.tls-probe")
-        connection.stateUpdateHandler = { [weak self] state in
+        let request = HTTPRequest(url: MangaDexPublicHTTPS.pingURL)
+        let policy = HTTPPolicy(allowedDomains: ["api.mangadex.org"], timeout: 10,
+                                maxRedirects: 0, maxResponseBytes: 64 * 1024)
+        MangaDexPublicHTTPS.send(request, policy: policy) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                switch state {
-                case .ready:
-                    self.finishNetwork("TLS conectado, confiança padrão OK")
-                case .failed(let error):
-                    self.finishNetwork("falhou: " + String(describing: error))
-                default:
-                    break
+                switch result {
+                case .success(let response):
+                    let body = String(data: response.data, encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let pong = body?.lowercased() == "pong" ? " • pong" : ""
+                    self.finishNetwork("HTTP " + String(response.statusCode) + pong)
+                case .failure(let error):
+                    self.finishNetwork("falhou: " + error.localizedDescription)
                 }
             }
-        }
-        connection.start(queue: queue)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in
-            self?.finishNetwork("tempo esgotado")
         }
     }
 
@@ -1353,9 +1336,6 @@ private final class MangaDexAlternateTLSProbe: NSObject, WKNavigationDelegate {
         guard !networkFinished else { return }
         networkFinished = true
         results.append("API via Network.framework: " + result)
-        networkConnection?.stateUpdateHandler = nil
-        networkConnection?.cancel()
-        networkConnection = nil
         let onComplete = callback
         callback = nil
         onComplete?(results)

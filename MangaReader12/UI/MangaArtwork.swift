@@ -491,7 +491,8 @@ final class CoverImageLoader {
             let client = HTTPClient(policy: next.policy)
             activeClients[next.key] = client
 
-            client.send(next.request) { [weak self] result in
+            let mangaDexCover = ImageResponseDiagnostics.host(next.request.url) == "uploads.mangadex.org"
+            client.sendReadingRequest(next.request, mangaDexCompatibility: mangaDexCover) { [weak self] result in
                 guard let self = self else { return }
                 self.workQueue.async {
                     self.finish(next, result: result)
@@ -500,8 +501,7 @@ final class CoverImageLoader {
         }
     }
 
-    // Called only on workQueue. Failed/403/429 responses are never cached as
-    // images, and there are no automatic retries or alternate-host requests.
+    // Called only on workQueue. Only successful image responses are cached.
     private func finish(
         _ request: PendingCover,
         result: Result<HTTPResponse, Error>

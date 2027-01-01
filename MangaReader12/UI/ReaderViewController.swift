@@ -37,6 +37,7 @@ final class ReaderImageLoader {
 
     private typealias ImageCompletion = (Result<UIImage, Error>) -> Void
     private let client: HTTPClient
+    private let mangaDexCompatibility: Bool
     private let memoryCache = NSCache<NSString, UIImage>()
     private let fileManager: FileManager
     private let diskCacheDirectory: URL?
@@ -58,6 +59,7 @@ final class ReaderImageLoader {
         originPolicy: HTTPPolicy? = nil
     ) {
         self.fileManager = fileManager
+        self.mangaDexCompatibility = manifest.id == MangaDexPublicHTTPS.sourceID
         self.maxConcurrentTransfers = lightMode ? 1 : 3
         self.client = HTTPClient(
             policy: originPolicy ?? HTTPPolicy(
@@ -183,12 +185,13 @@ final class ReaderImageLoader {
         while activeTransfers < maxConcurrentTransfers && !pending.isEmpty {
             let request = pending.removeFirst()
             activeTransfers += 1
-            client.send(
+            client.sendReadingRequest(
                 HTTPRequest(
                     method: "GET",
                     url: request.page.imageUrl,
                     headers: request.page.headers
-                )
+                ),
+                mangaDexCompatibility: mangaDexCompatibility
             ) { [weak self] result in
                 Self.workQueue.async { [weak self] in
                     self?.finish(request, result: result)

@@ -79,6 +79,8 @@
 		A17900000000000000000002 /* OPDSCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000002 /* OPDSCatalog.swift */; };
 		A17900000000000000000003 /* MihonImportViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000003 /* MihonImportViewController.swift */; };
 		A17900000000000000000004 /* OPDSCatalogViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27900000000000000000004 /* OPDSCatalogViewController.swift */; };
+		A18100000000000000000001 /* MangaDexHTTPResponseDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28100000000000000000001 /* MangaDexHTTPResponseDecoder.swift */; };
+		A18100000000000000000002 /* MangaDexPublicHTTPS.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28100000000000000000002 /* MangaDexPublicHTTPS.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -156,6 +158,8 @@
 		A27900000000000000000002 /* OPDSCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSCatalog.swift; sourceTree = "<group>"; };
 		A27900000000000000000003 /* MihonImportViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MihonImportViewController.swift; sourceTree = "<group>"; };
 		A27900000000000000000004 /* OPDSCatalogViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSCatalogViewController.swift; sourceTree = "<group>"; };
+		A28100000000000000000001 /* MangaDexHTTPResponseDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDexHTTPResponseDecoder.swift; sourceTree = "<group>"; };
+		A28100000000000000000002 /* MangaDexPublicHTTPS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaDexPublicHTTPS.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -256,6 +260,8 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000008 /* HTTPClient.swift */,
+				A28100000000000000000002 /* MangaDexPublicHTTPS.swift */,
+				A28100000000000000000001 /* MangaDexHTTPResponseDecoder.swift */,
 				A20000000000000000000028 /* libwebp-COPYING.txt */,
 			);
 			path = Networking;
@@ -416,6 +422,8 @@
 				A10000000000000000000005 /* CoreDiagnostics.swift in Sources */,
 				A10000000000000000000006 /* SQLiteDatabase.swift in Sources */,
 				A10000000000000000000007 /* HTTPClient.swift in Sources */,
+				A18100000000000000000002 /* MangaDexPublicHTTPS.swift in Sources */,
+				A18100000000000000000001 /* MangaDexHTTPResponseDecoder.swift in Sources */,
 				A10000000000000000000008 /* SourceManifest.swift in Sources */,
 				A10000000000000000000009 /* SourceStorage.swift in Sources */,
 				A1000000000000000000000A /* JavaScriptSourceRuntime.swift in Sources */,
@@ -523,7 +531,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 80;
+				CURRENT_PROJECT_VERSION = 81;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -560,7 +568,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CURRENT_PROJECT_VERSION = 80;
+				CURRENT_PROJECT_VERSION = 81;
 				DEVELOPMENT_TEAM = "";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",

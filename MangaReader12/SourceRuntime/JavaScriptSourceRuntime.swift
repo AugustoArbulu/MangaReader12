@@ -144,7 +144,9 @@ private final class NativeBridge: NSObject, NativeBridgeExports {
     }
 
     private func perform(_ request: HTTPRequest, callback: JSValue) {
-        httpClient.send(request) { [weak self] result in
+        httpClient.sendReadingRequest(
+            request, mangaDexCompatibility: sourceID == MangaDexPublicHTTPS.sourceID
+        ) { [weak self] result in
             guard let self = self else { return }
 
             switch result {
@@ -503,7 +505,8 @@ final class JavaScriptSourceRuntime {
                 } else {
                     // Selected Keiyoushi HTML adapters perform one HTTPS
                     // request followed by inert WebKit DOM selection.
-                    let timeout: TimeInterval = self.manifest.id.hasPrefix("kei.") ? 40 : 25
+                    let mayNeedSecondaryRequest = self.manifest.id == MangaDexPublicHTTPS.sourceID
+                    let timeout: TimeInterval = self.manifest.id.hasPrefix("kei.") || mayNeedSecondaryRequest ? 40 : 25
                     self.queue.asyncAfter(deadline: .now() + timeout) {
                         guard !pending.finished else { return }
                         finish(.failure(SourceRuntimeError.sourceTimeout(functionName)))
