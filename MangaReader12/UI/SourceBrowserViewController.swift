@@ -62,6 +62,7 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
     private var isMangaDex: Bool {
         return sourceRecord.manifest.id == MangaDexPublicHTTPS.sourceID
     }
+    private let mangaDexTags = MangaDexTagsLoader()
 
     private lazy var sourceSearchController: UISearchController = {
         let controller = UISearchController(searchResultsController: nil)
@@ -104,9 +105,10 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         navigationItem.searchController = sourceSearchController
         navigationItem.hidesSearchBarWhenScrolling = false
         if isMangaDex {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(
-                title: "Idioma", style: .plain, target: self, action: #selector(showMangaDexLanguage)
-            )
+            navigationItem.rightBarButtonItems = [
+                UIBarButtonItem(title: "Idioma", style: .plain, target: self, action: #selector(showMangaDexLanguage)),
+                UIBarButtonItem(title: "Tags", style: .plain, target: self, action: #selector(showMangaDexTags))
+            ]
         }
         definesPresentationContext = true
         configureBrowseHeader()
@@ -174,7 +176,9 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         )
 
         if isMangaDex {
-            browseHeaderHint.text = "Idioma dos capítulos: " + MangaDexChapterLanguage.current.title
+            let tagCount = MangaDexTagSelection.current.count
+            browseHeaderHint.text = "Idioma dos capítulos: " + MangaDexChapterLanguage.current.title +
+                (tagCount > 0 ? " • " + String(tagCount) + (tagCount == 1 ? " tag" : " tags") : "")
         } else if remoteFilterOptions != nil && remoteCount > 0 {
             browseHeaderHint.text = "Tags, tipo e status filtrados pelo site • paginação remota"
         } else if !canvasBLGLSampleIDs.isEmpty &&
@@ -268,6 +272,37 @@ final class SourceBrowserViewController: UITableViewController, UISearchBarDeleg
         sheet.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
         sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
         present(sheet, animated: true)
+    }
+
+    @objc private func showMangaDexTags() {
+        let selection = MangaDexTagSelection.current
+        let loader = mangaDexTags
+        let picker = SourceTagIndexViewController(
+            included: selection.included.map { "tag:" + $0 },
+            excluded: selection.excluded.map { "tag:" + $0 },
+            allowsExclusions: true, hasTagNamespaces: false,
+            catalogueOnly: true, catalogueLabel: { loader.catalogue?.label(for: $0) },
+            loader: { _, _, query, _, completion in
+                loader.load { result in
+                    completion(result.map { catalogue in
+                        let entries = catalogue.matching(query).map { tag in
+                            SourceIndexedTag(term: tag.term, name: tag.name, namespace: tag.group, count: nil)
+                        }
+                        return SourceTagIndexPage(items: entries, nextOffset: nil)
+                    })
+                }
+            }
+        ) { [weak self] included, excluded in
+            guard let self = self else { return }
+            let selection = MangaDexTagSelection(included: included, excluded: excluded)
+            guard selection != MangaDexTagSelection.current else { return }
+            MangaDexTagSelection.current = selection
+            self.updateBrowseHeader()
+            self.loadFirstPage()
+        }
+        let navigation = UINavigationController(rootViewController: picker)
+        navigation.modalPresentationStyle = .fullScreen
+        present(navigation, animated: true)
     }
 
     @objc private func showBrowseMenu() {
@@ -860,6 +895,45 @@ private enum SourceTagMatcher {
 }
 
 
+// The source browser and picker both call this loader on the main queue.
+private final class MangaDexTagsLoader {
+    private(set) var catalogue: MangaDexTagCatalogue?
+    private var client: HTTPClient?
+    private var pending: [(Result<MangaDexTagCatalogue, Error>) -> Void] = []
+
+    func load(completion: @escaping (Result<MangaDexTagCatalogue, Error>) -> Void) {
+        if let catalogue = catalogue {
+            completion(.success(catalogue))
+            return
+        }
+        pending.append(completion)
+        guard client == nil else { return }
+
+        let policy = HTTPPolicy(allowedDomains: ["api.mangadex.org"], maxResponseBytes: 512 * 1024)
+        let client = HTTPClient(policy: policy, cookieStorage: nil)
+        self.client = client
+        client.sendReadingRequest(
+            HTTPRequest(url: "https://api.mangadex.org/manga/tag", headers: ["Accept": "application/json"]),
+            mangaDexCompatibility: true
+        ) { [weak self] response in
+            let result = response.flatMap { reply -> Result<MangaDexTagCatalogue, Error> in
+                guard reply.statusCode == 200 else {
+                    return .failure(MangaDexTagCatalogue.CatalogueError.status(reply.statusCode))
+                }
+                return Result { try MangaDexTagCatalogue.decode(reply.data) }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if case .success(let catalogue) = result { self.catalogue = catalogue }
+                self.client = nil
+                let callbacks = self.pending
+                self.pending.removeAll()
+                callbacks.forEach { $0(result) }
+            }
+        }
+    }
+}
+
 private struct SourceIndexedTag: Decodable {
     let term: String
     let name: String
@@ -887,6 +961,8 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
     private let load: Loader
     private let allowsExclusions: Bool
     private let hasTagNamespaces: Bool
+    private let catalogueOnly: Bool
+    private let catalogueLabel: ((String) -> String?)?
     private let onSave: ([String], [String]) -> Void
     private var included: [String]
     private var excluded: [String]
@@ -907,12 +983,15 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
     init(
         included: [String], excluded: [String], allowsExclusions: Bool, hasTagNamespaces: Bool,
+        catalogueOnly: Bool = false, catalogueLabel: ((String) -> String?)? = nil,
         loader: @escaping Loader, onSave: @escaping ([String], [String]) -> Void
     ) {
         self.included = included
         self.excluded = excluded
         self.allowsExclusions = allowsExclusions
         self.hasTagNamespaces = hasTagNamespaces
+        self.catalogueOnly = catalogueOnly
+        self.catalogueLabel = catalogueLabel
         self.load = loader
         self.onSave = onSave
         super.init(style: .grouped)
@@ -922,7 +1001,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Todas as tags"
+        title = catalogueOnly ? "Tags do MangaDex" : "Todas as tags"
         ThemeManager.shared.style(tableView: tableView)
         tableView.keyboardDismissMode = .onDrag
         navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -948,6 +1027,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
         let controls = UIStackView(arrangedSubviews: [scopeButton, letterButton, mode])
         scopeButton.isHidden = !hasTagNamespaces
+        letterButton.isHidden = catalogueOnly
         mode.isHidden = !allowsExclusions
         controls.axis = .horizontal
         controls.spacing = 8
@@ -1052,7 +1132,7 @@ private final class SourceTagIndexViewController: UITableViewController, UISearc
 
         if indexPath.section == 0 {
             let term = selectedTerm(at: indexPath.row)
-            cell.textLabel?.text = term
+            cell.textLabel?.text = catalogueLabel?(term) ?? (catalogueOnly ? "Tag do MangaDex" : term)
             cell.detailTextLabel?.text = indexPath.row < included.count ? "Incluída · toque para remover" :
                 "Excluída · toque para remover"
         } else if entries.isEmpty {
