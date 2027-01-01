@@ -49,7 +49,10 @@ enum MangaDexPublicHTTPS {
         }
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, host)
-        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+        // These Security APIs are available on the iOS 12 deployment target.
+        sec_protocol_options_set_tls_min_version(tls.securityProtocolOptions, .tlsProtocol12)
+        sec_protocol_options_add_tls_ciphersuite_group(tls.securityProtocolOptions, .ATS)
+        sec_protocol_options_set_peer_authentication_required(tls.securityProtocolOptions, true)
         sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
         let connection = NWConnection(
             host: NWEndpoint.Host(host), port: .https,
