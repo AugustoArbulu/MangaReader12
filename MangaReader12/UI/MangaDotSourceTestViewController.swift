@@ -26,9 +26,13 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
     convenience init() {
         self.init(
             screen: .catalogue,
-            client: HTTPClient(policy: HTTPPolicy(allowedDomains: [MangaDotSourceTest.host]), cookieStorage: nil),
+            client: Self.makeClient(for: MangaDotSourceTest.host),
             report: []
         )
+    }
+
+    private static func makeClient(for host: String) -> HTTPClient {
+        return HTTPClient(policy: HTTPPolicy(allowedDomains: [host]), cookieStorage: nil)
     }
 
     private init(screen: Screen, client: HTTPClient, report: [String]) {
@@ -192,7 +196,9 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         let text = searchBar?.text ?? ""
         if let chapter = Probe.chapter(fromPublicLink: text) {
             navigationController?.pushViewController(
-                MangaDotSourceTestViewController(screen: .page(chapter), client: client, report: []),
+                MangaDotSourceTestViewController(
+                    screen: .page(chapter), client: Self.makeClient(for: chapter.originHost), report: []
+                ),
                 animated: true
             )
             return
@@ -224,7 +230,10 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
 
     private func loadFirstPage(_ chapter: Probe.Chapter) {
         do {
-            run("Endereço da página", request: try Probe.pagesRequest(chapter), decode: Probe.firstImageRequest) { [weak self] imageRequest in
+            let request = try Probe.pagesRequest(chapter)
+            run("Endereço da página", request: request, decode: { data in
+                try Probe.firstImageRequest(data, originHost: chapter.originHost)
+            }) { [weak self] imageRequest in
                 self?.loadImage(imageRequest)
                 return "recebido"
             }

@@ -16,6 +16,7 @@ enum MangaDotSourceTest {
         let language: String?
         let groups: [String]
         let isUserUpload: Bool
+        let originHost: String
 
         var displayTitle: String {
             let prefix = number.map { "Capítulo " + String(format: "%g", $0) }
@@ -24,7 +25,7 @@ enum MangaDotSourceTest {
         }
 
         var publicLink: String {
-            let base = "https://\(MangaDotSourceTest.host)/chapter/\(id)"
+            let base = "https://\(originHost)/chapter/\(id)"
             return isUserUpload ? base + "?source=user" : base
         }
 
@@ -131,7 +132,7 @@ enum MangaDotSourceTest {
         let source = link.queryItems?.first(where: { $0.name == "source" })?.value
         return Chapter(
             id: id, number: nil, title: nil, language: nil, groups: [],
-            isUserUpload: source == "user"
+            isUserUpload: source == "user", originHost: domain
         )
     }
 
@@ -151,13 +152,15 @@ enum MangaDotSourceTest {
     }
 
     static func pagesRequest(_ chapter: Chapter) throws -> HTTPRequest {
-        return try jsonRequest("/api/\(chapter.routeKind)/\(chapter.id)/images")
+        return try jsonRequest("/api/\(chapter.routeKind)/\(chapter.id)/images", originHost: chapter.originHost)
     }
 
-    private static func jsonRequest(_ path: String, query: [URLQueryItem] = []) throws -> HTTPRequest {
+    private static func jsonRequest(
+        _ path: String, query: [URLQueryItem] = [], originHost: String = host
+    ) throws -> HTTPRequest {
         var parts = URLComponents()
         parts.scheme = "https"
-        parts.host = host
+        parts.host = originHost
         parts.path = path
         if !query.isEmpty { parts.queryItems = query }
         guard let url = parts.url else { throw Failure.invalidURL }
@@ -192,21 +195,21 @@ enum MangaDotSourceTest {
             return Chapter(
                 id: entry.id, number: entry.number, title: entry.title?.mangaDotTestText,
                 language: entry.language?.mangaDotTestText, groups: names,
-                isUserUpload: entry.source == nil || entry.source == "user"
+                isUserUpload: entry.source == nil || entry.source == "user", originHost: host
             )
         }
     }
 
-    static func firstImageRequest(_ data: Data) throws -> HTTPRequest {
+    static func firstImageRequest(_ data: Data, originHost: String = host) throws -> HTTPRequest {
         guard let payload = try? JSONDecoder().decode(ImagePayload.self, from: data),
               let first = payload.images.first?.url?.mangaDotTestText,
-              let origin = URL(string: "https://\(host)/"),
+              let origin = URL(string: "https://\(originHost)/"),
               let url = URL(string: first, relativeTo: origin)?.absoluteURL else {
             throw Failure.missingPage
         }
         let mediaHost = url.host?.lowercased() ?? ""
         guard url.scheme?.lowercased() == "https",
-              mediaHost == host || mediaHost.hasSuffix("." + host),
+              mediaHost == originHost || mediaHost.hasSuffix("." + originHost),
               url.user == nil, url.password == nil else {
             throw Failure.imageOutsideSource
         }
