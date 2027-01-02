@@ -1,4 +1,4 @@
-name: WebReader Build 89 MangaDot Origin Test QA
+name: WebReader IPA assinado
 
 on:
   push:
@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set build number
+        run: echo "BUILD_NUMBER=$((86 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Prepare Xcode and dependencies
         shell: bash
         run: |
@@ -111,7 +113,7 @@ jobs:
           set -euo pipefail
           xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/wr89-mangadot-build" CURRENT_PROJECT_VERSION=89 \
+            -derivedDataPath "$RUNNER_TEMP/wr89-mangadot-build" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
             > "$RUNNER_TEMP/wr89-mangadot-build.log" 2>&1 \
             || { tail -n 150 "$RUNNER_TEMP/wr89-mangadot-build.log"; exit 1; }
@@ -128,12 +130,13 @@ jobs:
           app="$stage/Payload/MangaReader12.app"
           /usr/bin/ditto "$built" "$app"
           python3 - "$app/Info.plist" <<'PY'
+          import os
           import plistlib
           import sys
           with open(sys.argv[1], "rb") as plist:
               info = plistlib.load(plist)
           assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
-          assert info["CFBundleVersion"] == "89"
+          assert info["CFBundleVersion"] == os.environ["BUILD_NUMBER"]
           assert info["MinimumOSVersion"] == "12.0"
           assert info["CFBundleExecutable"] == "MangaReader12"
           assert info["CFBundleDisplayName"] == "WebReader"
@@ -152,15 +155,15 @@ jobs:
           PY
           (
             cd "$stage"
-            /usr/bin/zip -qry WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa Payload
-            /usr/bin/unzip -tq WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa
+            /usr/bin/zip -qry "WebReader-Build$BUILD_NUMBER-iOS12-adhoc.ipa" Payload
+            /usr/bin/unzip -tq "WebReader-Build$BUILD_NUMBER-iOS12-adhoc.ipa"
           )
-          shasum -a 256 "$stage/WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa"
-          cp "$stage/WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa" "$RUNNER_TEMP/"
+          shasum -a 256 "$stage/WebReader-Build$BUILD_NUMBER-iOS12-adhoc.ipa"
+          cp "$stage/WebReader-Build$BUILD_NUMBER-iOS12-adhoc.ipa" "$RUNNER_TEMP/"
       - name: Upload the signed IPA
         uses: actions/upload-artifact@v4
         with:
-          name: WebReader-Build89-IPA
-          path: ${{ runner.temp }}/WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa
+          name: WebReader-Build${{ env.BUILD_NUMBER }}-IPA
+          path: ${{ runner.temp }}/WebReader-Build${{ env.BUILD_NUMBER }}-iOS12-adhoc.ipa
           retention-days: 7
           if-no-files-found: error
