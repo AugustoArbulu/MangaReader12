@@ -101,7 +101,7 @@ final class ExploreViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
         case repositories
         case installedSources
-        case sourceTests
+        case builtInSources
         case webReading
     }
 
@@ -265,7 +265,7 @@ final class ExploreViewController: UITableViewController {
         switch Section(rawValue: section) {
         case .repositories: return startupError == nil ? repositories.count : 1
         case .installedSources: return startupError == nil ? sources.count : 0
-        case .sourceTests: return 1
+        case .builtInSources: return 1
         case .webReading: return webReadingSites.count
         case nil: return 0
         }
@@ -278,7 +278,7 @@ final class ExploreViewController: UITableViewController {
         switch Section(rawValue: section) {
         case .repositories: return startupError == nil ? "Repositórios" : "Erro"
         case .installedSources: return startupError == nil ? "Sources instaladas" : nil
-        case .sourceTests: return "Sources em teste"
+        case .builtInSources: return "Sources integradas"
         case .webReading: return "Leitura pelo site"
         case nil: return nil
         }
@@ -288,11 +288,11 @@ final class ExploreViewController: UITableViewController {
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        if indexPath.section == Section.sourceTests.rawValue {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "MangaDotSourceTest")
-                ?? UITableViewCell(style: .default, reuseIdentifier: "MangaDotSourceTest")
+        if indexPath.section == Section.builtInSources.rawValue {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "MangaDotSource")
+                ?? UITableViewCell(style: .default, reuseIdentifier: "MangaDotSource")
             ThemeManager.shared.style(cell: cell)
-            cell.textLabel?.text = "MangaDot · teste nativo"
+            cell.textLabel?.text = "MangaDot"
             cell.accessoryType = .disclosureIndicator
             return cell
         }
@@ -356,8 +356,8 @@ final class ExploreViewController: UITableViewController {
     ) {
         tableView.deselectRow(at: indexPath, animated: true)
 
-        if indexPath.section == Section.sourceTests.rawValue {
-            navigationController?.pushViewController(MangaDotSourceTestViewController(), animated: true)
+        if indexPath.section == Section.builtInSources.rawValue {
+            navigationController?.pushViewController(MangaDotSourceViewController(), animated: true)
             return
         }
 

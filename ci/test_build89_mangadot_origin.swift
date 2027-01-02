@@ -44,6 +44,16 @@ struct MangaDotSourceTestChecks {
         precondition(regular.url.hasSuffix("/api/chapters/13/images"))
         precondition(unmarked.url.hasSuffix("/api/uploads/14/images"))
 
+        let sameNumberedID = try Probe.decodeChapters(Data("""
+        [
+          {"id":12,"chapter_number":1,"source":"user"},
+          {"id":12,"chapter_number":2,"source":"catalogue"},
+          {"id":12,"chapter_number":3,"source":"user"}
+        ]
+        """.utf8))
+        precondition(sameNumberedID.map(\.readingID) == ["uploads:12", "chapters:12"])
+        precondition(sameNumberedID.map(\.number) == [1, 2])
+
         let fromUser = Probe.chapter(fromPublicLink: " https://mangadot.net/chapter/12?source=user&ignored=1 ")
         let fromCatalogue = Probe.chapter(fromPublicLink: "https://mangadot.to/chapter/13")
         precondition(fromUser?.id == 12 && fromUser?.publicLink == "https://mangadot.net/chapter/12?source=user")
@@ -70,6 +80,30 @@ struct MangaDotSourceTestChecks {
         }
         precondition((try? Probe.firstImageRequest(Data("{\"images\":[]}".utf8))) == nil)
 
+        let fullChapter = Data("""
+        {"images":[{"url":"/page/2.webp"},{"url":"https://cdn.mangadot.to/page/1.webp"},
+                   {"url":"/page/2.webp"}]}
+        """.utf8)
+        let requests = try Probe.imageRequests(fullChapter, originHost: "mangadot.to")
+        precondition(requests.map(\.url) == [
+            "https://mangadot.to/page/2.webp", "https://cdn.mangadot.to/page/1.webp",
+            "https://mangadot.to/page/2.webp"
+        ])
+        precondition(requests.allSatisfy { $0.method == "GET" && $0.headers == ["Accept": "image/*"] })
+
+        let badPages = [
+            #"{"images":[]}"#,
+            #"{"images":[{"url":"/good.webp"},{"url":null}]}"#,
+            #"{"images":[{"url":"/good.webp"},{"url":"  "}]}"#,
+            #"{"images":[{"url":"/good.webp"},{"url":"https://mangadot.net.example/foreign.webp"}]}"#,
+            #"{"images":[{"url":"/good.webp"},{"url":"https://mangadot.net:444/foreign.webp"}]}"#,
+            #"{"images":[{"url":"/good.webp"},{"url":"https://user@mangadot.net/foreign.webp"}]}"#
+        ]
+        for payload in badPages {
+            precondition((try? Probe.imageRequests(Data(payload.utf8))) == nil)
+        }
+        precondition((try? Probe.imageRequests(fullChapter, originHost: "example.org")) == nil)
+
         let forbidden = HTTPResponse(
             statusCode: 403, headers: ["Content-Type": "application/json"],
             data: Data("{\"code\":\"forbidden\",\"details\":\"irrelevant-body\"}".utf8), finalURL: search.url
@@ -91,6 +125,6 @@ struct MangaDotSourceTestChecks {
             finalURL: search.url
         )
         precondition(Probe.failureDetails(rejected) == nil)
-        print("MangaDot source test passed: pasted host preserved for chapter lookup and relative images")
+        print("MangaDot source tests passed: chapter routes and complete ordered page lists")
     }
 }

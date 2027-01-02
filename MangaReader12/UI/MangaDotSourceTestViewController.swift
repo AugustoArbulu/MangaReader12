@@ -1,44 +1,51 @@
+import SafariServices
 import UIKit
 
-final class MangaDotSourceTestViewController: UITableViewController, UISearchBarDelegate {
-    private typealias Probe = MangaDotSourceTest
+final class MangaDotSourceViewController: UITableViewController, UISearchBarDelegate {
+    private typealias Source = MangaDotSourceTest
 
     private enum Screen {
         case catalogue
-        case chapters(Probe.Work)
-        case page(Probe.Chapter)
-    }
-
-    private enum Item {
-        case work(Probe.Work)
-        case chapter(Probe.Chapter)
-        case image(UIImage)
+        case chapters(Source.Work, resumeChapterID: String?)
+        case chapter(Source.Chapter, work: Source.Work?)
     }
 
     private let screen: Screen
     private let client: HTTPClient
     private var report: [String]
-    private var items: [Item] = []
+    private var works: [Source.Work] = []
+    private var chapters: [Source.Chapter] = []
+    private var pages: [Page] = []
     private var task: URLSessionDataTask?
     private var loading = false
+    private var message: String?
     private var searchBar: UISearchBar?
 
     convenience init() {
-        self.init(
-            screen: .catalogue,
-            client: Self.makeClient(for: MangaDotSourceTest.host),
-            report: []
-        )
+        self.init(screen: .catalogue)
     }
 
-    private static func makeClient(for host: String) -> HTTPClient {
-        return HTTPClient(policy: HTTPPolicy(allowedDomains: [host]), cookieStorage: nil)
+    convenience init(work: MangaDotSourceTest.Work, resumeChapterID: String?) {
+        self.init(screen: .chapters(work, resumeChapterID: resumeChapterID))
     }
 
-    private init(screen: Screen, client: HTTPClient, report: [String]) {
+    convenience init(chapter: MangaDotSourceTest.Chapter) {
+        self.init(screen: .chapter(chapter, work: nil))
+    }
+
+    private init(screen: Screen, report: [String] = []) {
+        let host: String
+        if case .chapter(let chapter, _) = screen {
+            host = chapter.originHost
+        } else {
+            host = Source.host
+        }
         self.screen = screen
-        self.client = client
         self.report = report
+        self.client = HTTPClient(
+            policy: HTTPPolicy(allowedDomains: [host], exactOrigin: URL(string: "https://\(host)/")),
+            cookieStorage: nil
+        )
         super.init(style: .grouped)
     }
 
@@ -54,112 +61,111 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         tableView.estimatedRowHeight = 52
         ThemeManager.shared.style(tableView: tableView)
         navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "Copiar resultado", style: .plain, target: self, action: #selector(copyReport)
+            title: "Copiar diagnóstico", style: .plain, target: self, action: #selector(copyReport)
         )
         navigationItem.rightBarButtonItem?.isEnabled = !report.isEmpty
-        tableView.register(ProbeImageCell.self, forCellReuseIdentifier: ProbeImageCell.reuseIdentifier)
 
         switch screen {
         case .catalogue:
-            title = "MangaDot · teste nativo"
+            title = "MangaDot"
             let bar = UISearchBar(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
             bar.placeholder = "Título ou link de capítulo"
-            bar.text = Probe.sampleTitle
             bar.delegate = self
             ThemeManager.shared.style(searchBar: bar)
             tableView.tableHeaderView = bar
             searchBar = bar
-        case .chapters(let work):
+        case .chapters(let work, let resumeChapterID):
             title = work.title
-            loadChapters(work)
-        case .page(let chapter):
+            loadChapters(work, resumeChapterID: resumeChapterID)
+        case .chapter(let chapter, _):
             title = chapter.displayTitle
-            report.append("Versão · \(chapter.id) · \(chapter.routeKind)")
-            if !chapter.groups.isEmpty || chapter.language != nil {
-                report.append("Tradução · " + chapter.subtitle)
-            }
             report.append(chapter.publicLink)
-            loadFirstPage(chapter)
+            loadPages(chapter)
         }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? report.count + (searchBar == nil ? 0 : 1) : items.count
-    }
-
-    override func tableView(
-        _ tableView: UITableView, titleForHeaderInSection section: Int
-    ) -> String? {
-        if section == 0 { return "Acesso nativo" }
-        guard !items.isEmpty else { return nil }
+    private var actionCount: Int {
         switch screen {
-        case .catalogue: return "Obras encontradas"
-        case .chapters: return "Capítulos e scans"
-        case .page: return "Prévia da primeira página"
+        case .catalogue: return 1
+        case .chapters: return 0
+        case .chapter: return 2
         }
     }
 
-    override func tableView(
-        _ tableView: UITableView, cellForRowAt indexPath: IndexPath
-    ) -> UITableViewCell {
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if section == 0 { return actionCount + (message == nil ? 0 : 1) }
+        return works.count + chapters.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard section == 1 else { return nil }
+        if !works.isEmpty { return "Obras encontradas" }
+        if !chapters.isEmpty { return "Capítulos e scans" }
+        return nil
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 0 {
-            if searchBar != nil && indexPath.row == 0 {
-                let cell = makeTextCell("Testar título ou capítulo")
-                cell.textLabel?.textColor = ThemeManager.shared.palette.accent
-                cell.selectionStyle = loading ? .none : .default
-                cell.accessibilityTraits = loading ? [.button, .notEnabled] : .button
-                return cell
+            if indexPath.row >= actionCount { return makeTextCell(message ?? "") }
+            switch screen {
+            case .catalogue:
+                return makeActionCell("Buscar", enabled: !loading)
+            case .chapter(_, _):
+                if indexPath.row == 1 { return makeActionCell("Abrir capítulo no site") }
+                return makeActionCell("Ler no WebReader", enabled: !loading)
+            case .chapters:
+                return UITableViewCell()
             }
-            let index = indexPath.row - (searchBar == nil ? 0 : 1)
-            return makeTextCell(report[index])
         }
-        switch items[indexPath.row] {
-        case .work(let work):
-            let cell = makeTextCell(work.title)
-            cell.accessoryType = .disclosureIndicator
-            cell.selectionStyle = .default
-            cell.accessibilityTraits = .button
-            return cell
-        case .chapter(let chapter):
-            let cell = makeTextCell(chapter.displayTitle, detail: chapter.subtitle)
-            cell.accessoryType = .disclosureIndicator
-            cell.selectionStyle = .default
-            cell.accessibilityTraits = .button
-            return cell
-        case .image(let image):
-            guard let cell = tableView.dequeueReusableCell(
-                withIdentifier: ProbeImageCell.reuseIdentifier, for: indexPath
-            ) as? ProbeImageCell else { return UITableViewCell() }
-            ThemeManager.shared.style(cell: cell)
-            cell.preview.image = image
-            cell.selectionStyle = .none
-            return cell
-        }
-    }
 
-    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        guard indexPath.section == 1, case .image(let image) = items[indexPath.row],
-              image.size.width > 0 else { return UITableView.automaticDimension }
-        let width = max(1, tableView.bounds.width - 32)
-        return max(120, min(900, width * image.size.height / image.size.width))
+        let cell: UITableViewCell
+        switch screen {
+        case .catalogue:
+            cell = makeTextCell(works[indexPath.row].title)
+        case .chapters:
+            let chapter = chapters[indexPath.row]
+            cell = makeTextCell(chapter.displayTitle, detail: chapter.subtitle)
+        case .chapter:
+            return UITableViewCell()
+        }
+        cell.accessoryType = .disclosureIndicator
+        cell.selectionStyle = .default
+        cell.accessibilityTraits = .button
+        return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard !loading else { return }
 
         if indexPath.section == 0 {
-            if searchBar != nil && indexPath.row == 0 { loadCatalogue() }
+            guard indexPath.row < actionCount else { return }
+            switch screen {
+            case .catalogue:
+                loadCatalogue()
+            case .chapter(let chapter, let work):
+                if indexPath.row == 1 {
+                    openWebsite(chapter)
+                } else if !loading {
+                    if pages.isEmpty {
+                        loadPages(chapter)
+                    } else {
+                        openReader(chapter, work: work)
+                    }
+                }
+            case .chapters:
+                break
+            }
             return
         }
-        switch items[indexPath.row] {
-        case .work(let work):
-            push(.chapters(work))
-        case .chapter(let chapter):
-            push(.page(chapter))
-        case .image:
+
+        switch screen {
+        case .catalogue:
+            push(.chapters(works[indexPath.row], resumeChapterID: nil))
+        case .chapters(let work, _):
+            push(.chapter(chapters[indexPath.row], work: work))
+        case .chapter:
             break
         }
     }
@@ -168,15 +174,15 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         loadCatalogue()
     }
 
-    private func push(_ destination: Screen) {
+    private func push(_ destination: Screen, report: [String]? = nil) {
         navigationController?.pushViewController(
-            MangaDotSourceTestViewController(screen: destination, client: client, report: report),
+            MangaDotSourceViewController(screen: destination, report: report ?? self.report),
             animated: true
         )
     }
 
     private func makeTextCell(_ title: String, detail: String? = nil) -> UITableViewCell {
-        let key = detail == nil ? "ProbeText" : "ProbeSubtitle"
+        let key = detail == nil ? "MangaDotText" : "MangaDotSubtitle"
         let cell = tableView.dequeueReusableCell(withIdentifier: key)
             ?? UITableViewCell(style: detail == nil ? .default : .subtitle, reuseIdentifier: key)
         ThemeManager.shared.style(cell: cell)
@@ -190,90 +196,123 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
         return cell
     }
 
+    private func makeActionCell(_ title: String, enabled: Bool = true) -> UITableViewCell {
+        let cell = makeTextCell(title)
+        if enabled { cell.textLabel?.textColor = ThemeManager.shared.palette.accent }
+        cell.selectionStyle = enabled ? .default : .none
+        cell.accessibilityTraits = enabled ? .button : [.button, .notEnabled]
+        return cell
+    }
+
     private func loadCatalogue() {
         guard !loading else { return }
         searchBar?.resignFirstResponder()
         let text = searchBar?.text ?? ""
-        if let chapter = Probe.chapter(fromPublicLink: text) {
-            navigationController?.pushViewController(
-                MangaDotSourceTestViewController(
-                    screen: .page(chapter), client: Self.makeClient(for: chapter.originHost), report: []
-                ),
-                animated: true
-            )
+        if let chapter = Source.chapter(fromPublicLink: text) {
+            push(.chapter(chapter, work: nil), report: [])
             return
         }
-        items = []
+
+        works = []
         report = []
         do {
-            let request = try Probe.searchRequest(text)
-            run("Catálogo", request: request, decode: Probe.decodeWorks) { [weak self] works in
-                self?.items = works.map(Item.work)
-                return works.isEmpty ? "nenhuma obra encontrada" : "\(works.count) obra(s)"
+            run("Busca", request: try Source.searchRequest(text), decode: Source.decodeWorks) { controller, found in
+                controller.works = found
+                controller.message = found.isEmpty ? "Nenhuma obra encontrada." : nil
+                return "\(found.count) obra(s)"
             }
         } catch {
-            showResult("Catálogo · " + error.localizedDescription)
+            showResult("Busca", error: error)
         }
     }
 
-    private func loadChapters(_ work: Probe.Work) {
+    private func loadChapters(_ work: Source.Work, resumeChapterID: String?) {
         do {
-            run("Capítulos", request: try Probe.chaptersRequest(work), decode: Probe.decodeChapters) { [weak self] chapters in
-                self?.items = chapters.map(Item.chapter)
-                let groupCount = Set(chapters.flatMap { $0.groups.map { $0.lowercased() } }).count
-                return "\(chapters.count) versão(ões), \(groupCount) grupo(s)"
+            run("Capítulos", request: try Source.chaptersRequest(work), decode: Source.decodeChapters) { controller, found in
+                controller.chapters = found
+                controller.message = found.isEmpty ? "Nenhum capítulo encontrado." : nil
+                if let resumeChapterID = resumeChapterID,
+                   let chapter = found.first(where: { $0.readingID == resumeChapterID }),
+                   controller.navigationController?.topViewController === controller {
+                    controller.push(.chapter(chapter, work: work))
+                }
+                return "\(found.count) versão(ões)"
             }
         } catch {
-            showResult("Capítulos · " + error.localizedDescription)
+            showResult("Capítulos", error: error)
         }
     }
 
-    private func loadFirstPage(_ chapter: Probe.Chapter) {
+    private func loadPages(_ chapter: Source.Chapter) {
+        guard case .chapter(_, let work) = screen else { return }
         do {
-            let request = try Probe.pagesRequest(chapter)
-            run("Endereço da página", request: request, decode: { data in
-                try Probe.firstImageRequest(data, originHost: chapter.originHost)
-            }) { [weak self] imageRequest in
-                self?.loadImage(imageRequest)
-                return "recebido"
+            run("Páginas", request: try Source.pagesRequest(chapter), decode: { data in
+                try Source.imageRequests(data, originHost: chapter.originHost)
+            }) { controller, requests in
+                controller.pages = requests.enumerated().map { index, request in
+                    Page(index: index, imageUrl: request.url, headers: request.headers)
+                }
+                if controller.navigationController?.topViewController === controller,
+                   controller.presentedViewController == nil {
+                    controller.openReader(chapter, work: work)
+                }
+                return "\(requests.count) página(s)"
             }
         } catch {
-            showResult("Endereço da página · " + error.localizedDescription)
+            showResult("Páginas", error: error)
         }
     }
 
-    private func loadImage(_ request: HTTPRequest) {
-        run("Primeira página", request: request, decode: { data in
-            guard let image = ImageCompatibilityDecoder.page(data) else {
-                throw PreviewError.invalidImage
-            }
-            return image
-        }) { [weak self] image in
-            self?.items = [.image(image)]
-            return "imagem exibida pelo leitor nativo"
-        }
+    private func openReader(_ chapter: Source.Chapter, work: Source.Work?) {
+        let manga = Manga(
+            id: work.map { String($0.id) } ?? chapter.publicLink,
+            title: work?.title ?? "MangaDot · " + chapter.displayTitle,
+            altTitles: [], cover: nil, author: nil, artist: nil, description: nil,
+            status: .unknown, genres: [], url: work == nil ? chapter.publicLink : nil
+        )
+        let entry = Chapter(
+            id: chapter.readingID, name: chapter.displayTitle, number: chapter.number,
+            volume: nil, date: nil, scanlator: chapter.groups.joined(separator: ", "),
+            language: chapter.language, url: chapter.publicLink
+        )
+        let manifest = SourceManifest(
+            id: Source.sourceID, name: "MangaDot", version: "1.0.0",
+            lang: "mul", author: "WebReader", script: "https://localhost.invalid/not-used",
+            icon: nil, apiVersion: 1, minAppVersion: "0.1.0",
+            domains: [chapter.originHost], nsfw: false, sha256: nil
+        )
+        let reader = ReaderViewController(
+            sourceID: Source.sourceID, manga: manga, chapter: entry, pages: pages, manifest: manifest,
+            originPolicy: HTTPPolicy(
+                allowedDomains: [chapter.originHost], timeout: 25, maxResponseBytes: 20 * 1024 * 1024
+            )
+        )
+        reader.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(reader, animated: true)
     }
 
-    private enum PreviewError: Error, LocalizedError {
-        case invalidImage
-        var errorDescription: String? { return "O leitor nativo não conseguiu decodificar a imagem." }
+    private func openWebsite(_ chapter: Source.Chapter) {
+        guard let url = URL(string: chapter.publicLink) else { return }
+        let browser = SFSafariViewController(url: url)
+        browser.dismissButtonStyle = .done
+        present(browser, animated: true)
     }
 
     private func run<Value>(
         _ label: String, request: HTTPRequest, decode: @escaping (Data) throws -> Value,
-        onValue: @escaping (Value) -> String
+        onValue: @escaping (MangaDotSourceViewController, Value) -> String
     ) {
         guard !loading else { return }
         loading = true
+        message = nil
         navigationItem.prompt = label + " · consultando…"
         tableView.reloadData()
         task = client.send(request) { [weak self] result in
-            // Decode response data on the network callback, outside the UI thread.
             let status: String
             let value: Value?
             switch result {
             case .success(let response):
-                let summary = Probe.responseSummary(response)
+                let summary = Source.responseSummary(response)
                 if (200..<300).contains(response.statusCode) {
                     do {
                         value = try decode(response.data)
@@ -284,7 +323,7 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
                     }
                 } else {
                     value = nil
-                    status = [summary, Probe.failureDetails(response)].compactMap { $0 }.joined(separator: " · ")
+                    status = [summary, Source.failureDetails(response)].compactMap { $0 }.joined(separator: " · ")
                 }
             case .failure(let error):
                 value = nil
@@ -295,19 +334,22 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
                 self.task = nil
                 self.loading = false
                 self.navigationItem.prompt = nil
+                let index = self.report.count
                 self.report.append(label + " · " + status)
                 if let value = value {
-                    let index = self.report.count - 1
-                    let detail = onValue(value)
+                    let detail = onValue(self, value)
                     self.report[index] += " · " + detail
+                } else {
+                    self.message = status
                 }
                 self.refreshResults()
             }
         }
     }
 
-    private func showResult(_ line: String) {
-        report.append(line)
+    private func showResult(_ label: String, error: Error) {
+        message = error.localizedDescription
+        report.append(label + " · " + error.localizedDescription)
         refreshResults()
     }
 
@@ -318,36 +360,7 @@ final class MangaDotSourceTestViewController: UITableViewController, UISearchBar
 
     @objc private func copyReport() {
         guard !report.isEmpty else { return }
-        UIPasteboard.general.string = (["MangaDot · teste nativo"] + report).joined(separator: "\n")
-        if !loading { navigationItem.prompt = "Resultado copiado" }
-    }
-}
-
-private final class ProbeImageCell: UITableViewCell {
-    static let reuseIdentifier = "MangaDotProbeImage"
-    let preview = UIImageView()
-
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        preview.contentMode = .scaleAspectFit
-        preview.translatesAutoresizingMaskIntoConstraints = false
-        preview.accessibilityLabel = "Primeira página do capítulo"
-        preview.isAccessibilityElement = true
-        contentView.addSubview(preview)
-        NSLayoutConstraint.activate([
-            preview.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            preview.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
-            preview.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor),
-            preview.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor)
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        preview.image = nil
+        UIPasteboard.general.string = (["MangaDot"] + report).joined(separator: "\n")
+        if !loading { navigationItem.prompt = "Diagnóstico copiado" }
     }
 }

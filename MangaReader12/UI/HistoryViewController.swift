@@ -175,6 +175,25 @@ final class HistoryViewController: UITableViewController {
     }
 
     private func open(_ record: HistoryRecord) {
+        if record.sourceID == MangaDotSourceTest.sourceID {
+            if let id = Int(record.sourceMangaID), id > 0 {
+                navigationController?.pushViewController(
+                    MangaDotSourceViewController(
+                        work: MangaDotSourceTest.Work(id: id, title: record.mangaTitle),
+                        resumeChapterID: resumeLatestOnOpen ? record.sourceChapterID : nil
+                    ),
+                    animated: true
+                )
+            } else if let link = record.mangaURL,
+                      let chapter = MangaDotSourceTest.chapter(fromPublicLink: link) {
+                navigationController?.pushViewController(
+                    MangaDotSourceViewController(chapter: chapter), animated: true
+                )
+            } else {
+                showMessage(title: "MangaDot", message: "O capítulo do histórico está indisponível.")
+            }
+            return
+        }
         if record.sourceID == "local.cbz" {
             do {
                 guard let comic = try LocalComicStore.shared.find(

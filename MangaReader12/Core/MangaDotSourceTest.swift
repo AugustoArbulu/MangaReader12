@@ -2,7 +2,8 @@ import Foundation
 
 enum MangaDotSourceTest {
     static let host = "mangadot.net"
-    static let sampleTitle = "The Count's Secret Maid"
+    static let sourceID = "org.mangareader12.mangadot"
+    private static let publicHosts: Set<String> = [host, "mangadot.to"]
 
     struct Work: Equatable {
         let id: Int
@@ -30,6 +31,7 @@ enum MangaDotSourceTest {
         }
 
         var routeKind: String { return isUserUpload ? "uploads" : "chapters" }
+        var readingID: String { return "\(routeKind):\(id)" }
 
         var subtitle: String {
             let credit = groups.isEmpty ? "Grupo não informado" : groups.joined(separator: ", ")
@@ -53,8 +55,8 @@ enum MangaDotSourceTest {
             case .invalidURL: return "O endereço da consulta é inválido."
             case .unexpectedCatalogue: return "A resposta veio em um formato diferente do catálogo esperado."
             case .unexpectedChapters: return "A resposta veio em um formato diferente da lista de capítulos esperada."
-            case .missingPage: return "A resposta não informou o endereço da primeira página."
-            case .imageOutsideSource: return "A primeira página aponta para outro domínio."
+            case .missingPage: return "A resposta não informou todos os endereços de página."
+            case .imageOutsideSource: return "A resposta aponta para um endereço de imagem fora do MangaDot."
             }
         }
     }
@@ -123,7 +125,7 @@ enum MangaDotSourceTest {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let link = URLComponents(string: input), link.scheme?.lowercased() == "https",
               let domain = link.host?.lowercased(),
-              domain == host || domain == "mangadot.to",
+              publicHosts.contains(domain),
               link.port == nil, link.user == nil, link.password == nil else { return nil }
 
         let segments = link.path.split(separator: "/")
@@ -182,9 +184,9 @@ enum MangaDotSourceTest {
         guard let entries = try? JSONDecoder().decode([ChapterPayload].self, from: data) else {
             throw Failure.unexpectedChapters
         }
-        var seen = Set<Int>()
+        var seen = Set<String>()
         return entries.compactMap { entry in
-            guard entry.id > 0, seen.insert(entry.id).inserted else { return nil }
+            guard entry.id > 0 else { return nil }
             let credits = (entry.groups ?? []).compactMap { $0.name?.mangaDotTestText }
             let fallback = [entry.mainGroup, entry.scanlator].compactMap { $0?.mangaDotTestText }
             var seenCredits = Set<String>()
@@ -192,24 +194,42 @@ enum MangaDotSourceTest {
                 let key = $0.lowercased()
                 return key != "no group" && seenCredits.insert(key).inserted
             }
-            return Chapter(
+            let chapter = Chapter(
                 id: entry.id, number: entry.number, title: entry.title?.mangaDotTestText,
                 language: entry.language?.mangaDotTestText, groups: names,
                 isUserUpload: entry.source == nil || entry.source == "user", originHost: host
             )
+            return seen.insert(chapter.readingID).inserted ? chapter : nil
         }
     }
 
     static func firstImageRequest(_ data: Data, originHost: String = host) throws -> HTTPRequest {
+        let images = try imageEntries(data)
+        guard let first = images.first else { throw Failure.missingPage }
+        return try imageRequest(first, originHost: originHost)
+    }
+
+    static func imageRequests(_ data: Data, originHost: String = host) throws -> [HTTPRequest] {
+        return try imageEntries(data).map { try imageRequest($0, originHost: originHost) }
+    }
+
+    private static func imageEntries(_ data: Data) throws -> [ImagePayload.Image] {
         guard let payload = try? JSONDecoder().decode(ImagePayload.self, from: data),
-              let first = payload.images.first?.url?.mangaDotTestText,
+              !payload.images.isEmpty else { throw Failure.missingPage }
+        return payload.images
+    }
+
+    private static func imageRequest(_ image: ImagePayload.Image, originHost: String) throws -> HTTPRequest {
+        guard publicHosts.contains(originHost) else { throw Failure.imageOutsideSource }
+        guard let address = image.url?.mangaDotTestText,
               let origin = URL(string: "https://\(originHost)/"),
-              let url = URL(string: first, relativeTo: origin)?.absoluteURL else {
+              let url = URL(string: address, relativeTo: origin)?.absoluteURL else {
             throw Failure.missingPage
         }
         let mediaHost = url.host?.lowercased() ?? ""
         guard url.scheme?.lowercased() == "https",
               mediaHost == originHost || mediaHost.hasSuffix("." + originHost),
+              url.port == nil || url.port == 443,
               url.user == nil, url.password == nil else {
             throw Failure.imageOutsideSource
         }
