@@ -45,4 +45,122 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          swiftc -swift-version 5 MangaReader12/Ne
+          swiftc -swift-version 5 MangaReader12/Networking/HTTPClient.swift \
+            MangaReader12/Networking/MangaDexHTTPResponseDecoder.swift \
+            MangaReader12/Networking/MangaDexPublicHTTPS.swift ci/test_build81_mangadex_https.swift \
+            -o "$RUNNER_TEMP/test-mangadex-https"
+          "$RUNNER_TEMP/test-mangadex-https"
+      - name: Check the public MangaDex ping from macOS
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/test-mangadex-https" --live-ping
+      - name: Verify MangaDex chapter language
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 MangaReader12/Networking/HTTPClient.swift \
+            MangaReader12/Networking/MangaDexHTTPResponseDecoder.swift \
+            MangaReader12/Networking/MangaDexPublicHTTPS.swift MangaReader12/Core/MangaDexChapterLanguage.swift \
+            ci/test_build82_mangadex_language.swift -o "$RUNNER_TEMP/test-mangadex-language"
+          "$RUNNER_TEMP/test-mangadex-language"
+      - name: Check the public MangaDex PT-BR catalogue and feed
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/test-mangadex-language" --live
+      - name: Verify MangaDex tag filters
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 MangaReader12/Networking/HTTPClient.swift \
+            MangaReader12/Networking/MangaDexHTTPResponseDecoder.swift \
+            MangaReader12/Networking/MangaDexPublicHTTPS.swift MangaReader12/Core/MangaDexChapterLanguage.swift \
+            MangaReader12/Core/MangaDexTags.swift ci/test_build83_mangadex_tags.swift \
+            -o "$RUNNER_TEMP/test-mangadex-tags"
+          "$RUNNER_TEMP/test-mangadex-tags"
+      - name: Check MangaDex tags against the PT-BR catalogue
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/test-mangadex-tags" --live
+      - name: Verify MangaDex catalogue filters
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 MangaReader12/Networking/HTTPClient.swift \
+            MangaReader12/Networking/MangaDexHTTPResponseDecoder.swift \
+            MangaReader12/Networking/MangaDexPublicHTTPS.swift MangaReader12/Core/MangaDexChapterLanguage.swift \
+            MangaReader12/Core/MangaDexTags.swift ci/test_build84_mangadex_filters.swift \
+            -o "$RUNNER_TEMP/test-mangadex-filters"
+          "$RUNNER_TEMP/test-mangadex-filters"
+      - name: Check MangaDex type and rating metadata
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/test-mangadex-filters" --live
+      - name: Verify reading organization
+        run: |
+          swiftc -swift-version 5 MangaReader12/Core/Models.swift MangaReader12/Core/ReadingOrganization.swift \
+            ci/test_build85_reading_organization.swift -o "$RUNNER_TEMP/test-reading-organization"
+          "$RUNNER_TEMP/test-reading-organization"
+      - name: Verify MangaDot source test with offline responses
+        run: |
+          swiftc -swift-version 5 MangaReader12/Networking/HTTPClient.swift MangaReader12/Core/MangaDotSourceTest.swift \
+            ci/test_build89_mangadot_origin.swift -o "$RUNNER_TEMP/test-mangadot-source"
+          "$RUNNER_TEMP/test-mangadot-source"
+      - name: Compile unsigned WebReader for iOS 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project MangaReader12.xcodeproj -scheme MangaReader12 \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/wr89-mangadot-build" CURRENT_PROJECT_VERSION=89 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO clean build \
+            > "$RUNNER_TEMP/wr89-mangadot-build.log" 2>&1 \
+            || { tail -n 150 "$RUNNER_TEMP/wr89-mangadot-build.log"; exit 1; }
+          grep 'BUILD SUCCEEDED' "$RUNNER_TEMP/wr89-mangadot-build.log"
+      - name: Audit and sign the QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d "$RUNNER_TEMP/wr89-qa.XXXXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/Payload"
+          built="$RUNNER_TEMP/wr89-mangadot-build/Build/Products/Release-iphoneos/MangaReader12.app"
+          app="$stage/Payload/MangaReader12.app"
+          /usr/bin/ditto "$built" "$app"
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as plist:
+              info = plistlib.load(plist)
+          assert info["CFBundleIdentifier"] == "com.example.MangaReader12"
+          assert info["CFBundleVersion"] == "89"
+          assert info["MinimumOSVersion"] == "12.0"
+          assert info["CFBundleExecutable"] == "MangaReader12"
+          assert info["CFBundleDisplayName"] == "WebReader"
+          PY
+          test "$(xcrun lipo -archs "$app/MangaReader12")" = arm64
+          xcrun vtool -show-build "$app/MangaReader12" | grep -E '(minos|version) 12\.0'
+          /usr/bin/codesign --force --sign - --timestamp=none \
+            --entitlements ci/chimera_webreader_qa.entitlements "$app"
+          /usr/bin/codesign --verify --strict --verbose=2 "$app"
+          /usr/bin/codesign -d --entitlements :- "$app" > "$stage/actual-entitlements.plist"
+          python3 - "$stage/actual-entitlements.plist" ci/chimera_webreader_qa.entitlements <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], "rb") as actual, open(sys.argv[2], "rb") as expected:
+              assert plistlib.load(actual) == plistlib.load(expected)
+          PY
+          (
+            cd "$stage"
+            /usr/bin/zip -qry WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa Payload
+            /usr/bin/unzip -tq WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa
+          )
+          shasum -a 256 "$stage/WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa"
+          cp "$stage/WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa" "$RUNNER_TEMP/"
+      - name: Upload the signed IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebReader-Build89-IPA
+          path: ${{ runner.temp }}/WebReader-Build89-MangaDot-Origin-Test-iOS12-adhoc.ipa
+          retention-days: 7
+          if-no-files-found: error
